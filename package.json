@@ -1,0 +1,23 @@
+{
+  "name": "toolcrate",
+  "version": "0.1.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "serve": "python3 -m http.server 1420",
+    "tauri": "tauri"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.3",
+    "qrcode-generator": "^1.4.4"
+  },
+  "private": true,
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

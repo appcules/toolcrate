@@ -1,0 +1,131 @@
+// ToolCrate shell: routing, search, categories, and the helpers object H
+// that every tool's render(container, H) receives.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const cfg = window.APP_CONFIG || { name: "ToolCrate", tagline: "" };
+  document.title = cfg.name;
+  $("brandName").textContent = cfg.name;
+  $("heroTagline").textContent = cfg.tagline;
+  $("footerNote").textContent =
+    cfg.name + " v" + (cfg.version || "") + " — every tool runs locally in this app. Your files never leave your device.";
+
+  // ---------- helpers for tools ----------
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function download(blob, filename) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.className = "dl";
+    a.textContent = "⬇ Download " + filename;
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return a;
+  }
+  function dropzone(opts) {
+    const { accept = "", multiple = false, label = "Drop files here or click to choose", onFiles } = opts || {};
+    const wrap = el("div");
+    const dz = el("div", "dropzone", label);
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = accept; input.multiple = multiple; input.hidden = true;
+    const list = el("div", "filelist");
+    dz.addEventListener("click", () => input.click());
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+    dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); handle(e.dataTransfer.files); });
+    input.addEventListener("change", () => handle(input.files));
+    function handle(files) {
+      const arr = [...files];
+      list.textContent = arr.map((f) => "• " + f.name + " (" + Math.max(1, Math.round(f.size / 1024)) + " KB)").join("\n");
+      list.style.whiteSpace = "pre-line";
+      if (arr.length) onFiles(multiple ? arr : arr[0]);
+    }
+    wrap.append(dz, input, list);
+    return wrap;
+  }
+  function textIO(opts) {
+    const { inputPlaceholder = "Paste or type here…", outputPlaceholder = "Result…", rows = 7 } = opts || {};
+    const wrap = el("div");
+    const input = document.createElement("textarea");
+    input.placeholder = inputPlaceholder; input.rows = rows;
+    const output = document.createElement("textarea");
+    output.placeholder = outputPlaceholder; output.rows = rows; output.readOnly = true;
+    const err = el("div", "error");
+    wrap.append(input, output, err);
+    return { wrap, input, output, err };
+  }
+  function button(label, onClick, secondary) {
+    const b = el("button", "btn" + (secondary ? " secondary" : ""), label);
+    b.addEventListener("click", () => onClick && onClick(b));
+    return b;
+  }
+  function row(...children) { const r = el("div", "row"); children.forEach((c) => r.append(c)); return r; }
+  function resultArea() { const d = el("div", "result"); return d; }
+  async function readImage(file) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+    return img;
+  }
+  const H = { el, download, dropzone, textIO, button, row, resultArea, readImage };
+
+  // ---------- shell: sidebar, grid, routing ----------
+  let activeCategory = "All";
+  const sidebar = $("sidebar");
+  function renderSidebar() {
+    sidebar.innerHTML = "";
+    const cats = ["All", ...ToolRegistry.categories()];
+    for (const c of cats) {
+      const n = c === "All" ? ToolRegistry.tools.length : ToolRegistry.tools.filter((t) => t.category === c).length;
+      const b = el("button", c === activeCategory ? "active" : "", "");
+      b.innerHTML = "";
+      b.append(document.createTextNode(c));
+      const s = el("span", "count", String(n)); b.append(s);
+      b.addEventListener("click", () => { activeCategory = c; renderSidebar(); renderGrid(); });
+      sidebar.append(b);
+    }
+  }
+  function renderGrid() {
+    const q = $("search").value.trim().toLowerCase();
+    const grid = $("toolGrid");
+    grid.innerHTML = "";
+    const matches = ToolRegistry.tools.filter((t) => {
+      if (activeCategory !== "All" && t.category !== activeCategory) return false;
+      if (!q) return true;
+      return (t.name + " " + t.description + " " + (t.keywords || "") + " " + t.category).toLowerCase().includes(q);
+    });
+    $("emptyMsg").hidden = matches.length > 0;
+    for (const t of matches) {
+      const card = el("div", "card");
+      card.append(el("div", "icon", t.icon || "🛠"), el("h3", null, t.name), el("p", null, t.description));
+      const cat = el("span", "cat", t.category); card.append(cat);
+      card.addEventListener("click", () => { location.hash = "#/tool/" + t.id; });
+      grid.append(card);
+    }
+  }
+  function showHome() {
+    $("toolView").hidden = true; $("homeView").hidden = false; renderGrid();
+  }
+  function showTool(id) {
+    const t = ToolRegistry.get(id);
+    if (!t) return showHome();
+    $("homeView").hidden = true; $("toolView").hidden = false;
+    $("toolTitle").textContent = (t.icon ? t.icon + " " : "") + t.name;
+    $("toolDesc").textContent = t.description;
+    const body = $("toolBody");
+    body.innerHTML = "";
+    try { t.render(body, H); } catch (e) { body.append(el("div", "error", "This tool failed to start: " + e.message)); }
+  }
+  function route() {
+    const m = location.hash.match(/^#\/tool\/(.+)$/);
+    if (m) showTool(decodeURIComponent(m[1])); else showHome();
+  }
+  $("search").addEventListener("input", () => { if ($("toolView").hidden) renderGrid(); else { location.hash = "#/"; } });
+  $("backBtn").addEventListener("click", () => { location.hash = "#/"; });
+  window.addEventListener("hashchange", route);
+  renderSidebar();
+  route();
+})();

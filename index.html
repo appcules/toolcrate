@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ToolCrate — tools that never leave your device</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/">
+    <span class="brand-mark">🧰</span>
+    <span class="brand-name" id="brandName">ToolCrate</span>
+  </a>
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="Search tools… (e.g. merge, json, resize)" autocomplete="off" />
+  </div>
+  <span class="privacy-badge" title="All processing happens in this app on your device">🔒 0 uploads</span>
+</header>
+
+<div class="layout">
+  <nav class="sidebar" id="sidebar"></nav>
+  <main class="main">
+    <section id="homeView">
+      <h1 id="heroTitle">Everyday tools, right on your device.</h1>
+      <p class="tagline" id="heroTagline"></p>
+      <div class="grid" id="toolGrid"></div>
+      <p class="empty" id="emptyMsg" hidden>No tools match your search.</p>
+    </section>
+    <section id="toolView" hidden>
+      <button class="back" id="backBtn">← All tools</button>
+      <h1 id="toolTitle"></h1>
+      <p class="tagline" id="toolDesc"></p>
+      <div class="tool-body" id="toolBody"></div>
+    </section>
+  </main>
+</div>
+
+<footer class="footer">
+  <span id="footerNote"></span>
+</footer>
+
+<script src="config.js"></script>
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/qrcode-generator.js"></script>
+<script src="tools/registry.js"></script>
+<script src="tools/tools-pdf.js"></script>
+<script src="tools/tools-image.js"></script>
+<script src="tools/tools-data.js"></script>
+<script src="tools/tools-text.js"></script>
+<script src="tools/tools-util.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

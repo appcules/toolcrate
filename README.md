@@ -1,0 +1,57 @@
+# ToolCrate
+
+An original, local-first toolbox: everyday file, PDF, image, data and text
+tools that run **entirely on the user's device**. No uploads, no sign-up, no
+server, works offline. Inspired by the architecture of viral browser-tool
+sites — built from scratch, all code in this repo.
+
+## Run it (web)
+
+```sh
+npm run serve        # python3 -m http.server 1420
+# open http://localhost:1420
+```
+
+It's a static site — any static host works, or just the Tauri app below.
+
+## Run / build it (Tauri desktop app)
+
+Prerequisite: Rust toolchain (https://rustup.rs) — that's all; the frontend
+is static files, no bundler.
+
+```sh
+npm install          # pulls @tauri-apps/cli
+npm run tauri dev    # desktop app in dev mode
+npm run tauri build  # installers in src-tauri/target/release/bundle/
+```
+
+The Tauri config (`src-tauri/tauri.conf.json`) points `frontendDist` at the
+repo root and sets a restrictive CSP. The app has **no Rust commands and no
+network surface** — the webview does everything.
+
+## What's inside (v0.1.0 — 28 tools)
+
+- **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF
+- **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters
+- **Data** — JSON Formatter, JSON Minifier, CSV→JSON, JSON→CSV, Base64,
+  URL codec, Hash Generator (SHA-1/256/384/512), Diff Checker
+- **Text** — Word Counter, Case Converter, Password Generator, UUID Generator,
+  Timestamp Converter, Color Converter, QR Code Generator
+- **Utilities** — Unit Converter, ZIP Creator, Age Calculator, BMI Calculator,
+  Percentage Calculator
+
+Libraries (all vendored in `vendor/`, no CDN): pdf-lib (MIT), JSZip (MIT),
+qrcode-generator (MIT).
+
+## Extending it
+
+See **ADDING_TOOLS.md** — a tool is a single `ToolRegistry.register({...})`
+call against a documented contract, designed so that Part 2's AI tool-builder
+can generate new tools as drop-in modules.
+
+## Roadmap
+
+- Part 2: AI tool-builder ("describe a tool, get a tool") with a lint/sandbox
+  pass that rejects network calls in generated code.
+- More tools: PDF→images, OCR (tesseract.js WASM), audio trim (ffmpeg.wasm),
+  background removal (local model), HEIC conversion.

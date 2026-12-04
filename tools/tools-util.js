@@ -1,0 +1,146 @@
+// Utility tools — converters, calculators, ZIP. Fully client-side.
+(function () {
+  ToolRegistry.register({
+    id: "unit-converter", name: "Unit Converter", category: "Utilities", icon: "⚖️",
+    description: "Length, weight, temperature and data-size conversions.",
+    keywords: "unit convert length weight temperature miles km pounds kg fahrenheit celsius gb mb",
+    render(c, H) {
+      const groups = {
+        Length: { base: "meter", units: { meter: 1, kilometer: 1000, mile: 1609.344, yard: 0.9144, foot: 0.3048, inch: 0.0254, centimeter: 0.01 } },
+        Weight: { base: "kg", units: { kilogram: 1, gram: 0.001, pound: 0.45359237, ounce: 0.0283495231, ton: 1000 } },
+        Data: { base: "byte", units: { byte: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 } },
+      };
+      const groupSel = document.createElement("select");
+      groupSel.innerHTML = Object.keys(groups).concat(["Temperature"]).map((g) => '<option>' + g + "</option>").join("");
+      const fromSel = document.createElement("select");
+      const toSel = document.createElement("select");
+      const val = document.createElement("input"); val.type = "number"; val.value = 1;
+      const out = H.resultArea();
+      function fillUnits() {
+        const g = groupSel.value;
+        const units = g === "Temperature" ? ["Celsius", "Fahrenheit", "Kelvin"] : Object.keys(groups[g].units);
+        fromSel.innerHTML = units.map((u) => "<option>" + u + "</option>").join("");
+        toSel.innerHTML = units.map((u) => "<option>" + u + "</option>").join("");
+        toSel.selectedIndex = Math.min(1, units.length - 1);
+        convert();
+      }
+      function convert() {
+        out.innerHTML = "";
+        const v = parseFloat(val.value);
+        if (isNaN(v)) return;
+        let result;
+        if (groupSel.value === "Temperature") {
+          let celsius = v;
+          if (fromSel.value === "Fahrenheit") celsius = (v - 32) * 5 / 9;
+          if (fromSel.value === "Kelvin") celsius = v - 273.15;
+          result = celsius;
+          if (toSel.value === "Fahrenheit") result = celsius * 9 / 5 + 32;
+          if (toSel.value === "Kelvin") result = celsius + 273.15;
+        } else {
+          const u = groups[groupSel.value].units;
+          result = v * u[fromSel.value] / u[toSel.value];
+        }
+        out.append(H.el("p", null, v + " " + fromSel.value + " = " + (Math.round(result * 1e6) / 1e6) + " " + toSel.value));
+      }
+      [groupSel, fromSel, toSel].forEach((s) => s.addEventListener("change", s === groupSel ? fillUnits : convert));
+      val.addEventListener("input", convert);
+      c.append(H.row(groupSel), H.row(val, fromSel, H.el("span", null, "→"), toSel), out);
+      fillUnits();
+    },
+  });
+
+  ToolRegistry.register({
+    id: "zip-creator", name: "ZIP Creator", category: "Utilities", icon: "🗜️",
+    description: "Bundle any files into a single ZIP archive.",
+    keywords: "zip archive compress bundle files folder",
+    render(c, H) {
+      let files = [];
+      const out = H.resultArea();
+      c.append(
+        H.dropzone({ multiple: true, label: "Drop any files here or click to choose (multiple)", onFiles: (f) => { files = f; } }),
+        H.row(H.button("Create ZIP", async (b) => {
+          b.disabled = true; out.innerHTML = "";
+          try {
+            if (!files.length) throw new Error("Choose at least one file.");
+            const zip = new JSZip();
+            files.forEach((f) => zip.file(f.name, f));
+            out.append(H.download(await zip.generateAsync({ type: "blob" }), "archive.zip"));
+          } catch (e) { out.append(H.el("div", "error", e.message)); }
+          b.disabled = false;
+        })),
+        out
+      );
+    },
+  });
+
+  ToolRegistry.register({
+    id: "age-calculator", name: "Age Calculator", category: "Utilities", icon: "🎂",
+    description: "Exact age from a date of birth — years, months, days, and total days lived.",
+    keywords: "age calculator birthday dob years old",
+    render(c, H) {
+      const dob = document.createElement("input"); dob.type = "date";
+      const out = H.resultArea();
+      c.append(H.row(H.el("label", null, "Date of birth:"), dob), H.row(H.button("Calculate Age", () => {
+        out.innerHTML = "";
+        if (!dob.value) return out.append(H.el("div", "error", "Pick a date of birth."));
+        const birth = new Date(dob.value + "T00:00:00");
+        const now = new Date();
+        if (birth > now) return out.append(H.el("div", "error", "That date is in the future."));
+        let y = now.getFullYear() - birth.getFullYear();
+        let m = now.getMonth() - birth.getMonth();
+        let d = now.getDate() - birth.getDate();
+        if (d < 0) { m--; d += new Date(now.getFullYear(), now.getMonth(), 0).getDate(); }
+        if (m < 0) { y--; m += 12; }
+        const days = Math.floor((now - birth) / 86400000);
+        const t = H.el("table", "kv"); t.innerHTML = "";
+        [["Age", y + " years, " + m + " months, " + d + " days"], ["Total days", days.toLocaleString()], ["Total weeks", Math.floor(days / 7).toLocaleString()]]
+          .forEach(([k, v]) => { const tr = document.createElement("tr"); tr.append(H.el("td", null, k), H.el("td", null, v)); t.append(tr); });
+        out.append(t);
+      })), out);
+    },
+  });
+
+  ToolRegistry.register({
+    id: "bmi-calculator", name: "BMI Calculator", category: "Utilities", icon: "🧍",
+    description: "Body Mass Index from height and weight (metric or US units).",
+    keywords: "bmi body mass index weight height health",
+    render(c, H) {
+      const hFt = document.createElement("input"); hFt.type = "number"; hFt.placeholder = "Feet"; hFt.value = 5;
+      const hIn = document.createElement("input"); hIn.type = "number"; hIn.placeholder = "Inches"; hIn.value = 9;
+      const wt = document.createElement("input"); wt.type = "number"; wt.placeholder = "Pounds"; wt.value = 170;
+      const out = H.resultArea();
+      c.append(
+        H.row(H.el("label", null, "Height:"), hFt, H.el("span", null, "ft"), hIn, H.el("span", null, "in")),
+        H.row(H.el("label", null, "Weight (lb):"), wt),
+        H.row(H.button("Calculate BMI", () => {
+          out.innerHTML = "";
+          const inches = (+hFt.value || 0) * 12 + (+hIn.value || 0);
+          const lb = +wt.value || 0;
+          if (!inches || !lb) return out.append(H.el("div", "error", "Enter height and weight."));
+          const bmi = 703 * lb / (inches * inches);
+          const cat = bmi < 18.5 ? "Underweight" : bmi < 25 ? "Healthy range" : bmi < 30 ? "Overweight" : "Obese range";
+          out.append(H.el("p", null, "BMI: " + bmi.toFixed(1) + " — " + cat));
+          out.append(H.el("p", "note", "General information only, not medical advice."));
+        })),
+        out
+      );
+    },
+  });
+
+  ToolRegistry.register({
+    id: "percentage-calculator", name: "Percentage Calculator", category: "Utilities", icon: "💯",
+    description: "What is X% of Y? X is what % of Y? Percentage change between two numbers.",
+    keywords: "percentage percent calculator change discount tip math",
+    render(c, H) {
+      const a = document.createElement("input"); a.type = "number"; a.placeholder = "X";
+      const b = document.createElement("input"); b.type = "number"; b.placeholder = "Y";
+      const out = H.resultArea();
+      const fmt = (n) => (Math.round(n * 100) / 100).toLocaleString();
+      c.append(H.row(a, b), H.row(
+        H.button("X% of Y", () => { out.innerHTML = ""; out.append(H.el("p", null, a.value + "% of " + b.value + " = " + fmt(+a.value / 100 * +b.value))); }),
+        H.button("X is what % of Y", () => { out.innerHTML = ""; out.append(H.el("p", null, a.value + " is " + fmt(+a.value / +b.value * 100) + "% of " + b.value)); }, true),
+        H.button("% change X→Y", () => { out.innerHTML = ""; out.append(H.el("p", null, "Change from " + a.value + " to " + b.value + ": " + fmt((+b.value - +a.value) / +a.value * 100) + "%")); }, true)
+      ), out);
+    },
+  });
+})();

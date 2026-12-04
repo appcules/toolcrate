@@ -1,0 +1,151 @@
+// Data & developer tools — text transforms, fully client-side.
+(function () {
+  function simpleTool(cfg) {
+    ToolRegistry.register({
+      id: cfg.id, name: cfg.name, category: cfg.category || "Data", icon: cfg.icon,
+      description: cfg.description, keywords: cfg.keywords,
+      render(c, H) {
+        const io = H.textIO({ inputPlaceholder: cfg.inputPlaceholder || "Input…", outputPlaceholder: "Result…" });
+        c.append(io.wrap, H.row(H.button(cfg.button || "Run", () => {
+          io.err.textContent = "";
+          try { io.output.value = cfg.run(io.input.value); }
+          catch (e) { io.err.textContent = e.message; }
+        }), H.button("Copy result", () => { io.output.select(); document.execCommand("copy"); }, true)));
+      },
+    });
+  }
+
+  simpleTool({
+    id: "json-formatter", name: "JSON Formatter", icon: "🧾",
+    description: "Pretty-print, validate and minify JSON.",
+    keywords: "json format validate pretty minify developer",
+    inputPlaceholder: 'Paste JSON, e.g. {"a":1}',
+    button: "Format JSON",
+    run(v) { return JSON.stringify(JSON.parse(v), null, 2); },
+  });
+
+  simpleTool({
+    id: "json-minify", name: "JSON Minifier", icon: "🤏",
+    description: "Collapse JSON to a single compact line.",
+    keywords: "json minify compact developer",
+    button: "Minify JSON",
+    run(v) { return JSON.stringify(JSON.parse(v)); },
+  });
+
+  simpleTool({
+    id: "csv-to-json", name: "CSV to JSON", icon: "🔀",
+    description: "Convert CSV (first row = headers) into a JSON array of objects.",
+    keywords: "csv json convert spreadsheet data",
+    inputPlaceholder: "name,age\nAda,36\nAlan,41",
+    button: "Convert to JSON",
+    run(v) {
+      const lines = v.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim() !== "");
+      if (lines.length < 2) throw new Error("Need a header row plus at least one data row.");
+      const split = (line) => {
+        const cells = []; let cur = "", q = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (q) { if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+          else if (ch === '"') q = true;
+          else if (ch === ",") { cells.push(cur); cur = ""; }
+          else cur += ch;
+        }
+        cells.push(cur); return cells;
+      };
+      const headers = split(lines[0]);
+      const rows = lines.slice(1).map((l) => { const cells = split(l); const o = {}; headers.forEach((h, i) => (o[h] = cells[i] ?? "")); return o; });
+      return JSON.stringify(rows, null, 2);
+    },
+  });
+
+  simpleTool({
+    id: "json-to-csv", name: "JSON to CSV", icon: "🔁",
+    description: "Convert a JSON array of flat objects into CSV.",
+    keywords: "json csv convert export spreadsheet data",
+    inputPlaceholder: '[{"name":"Ada","age":36}]',
+    button: "Convert to CSV",
+    run(v) {
+      const arr = JSON.parse(v);
+      if (!Array.isArray(arr) || !arr.length) throw new Error("Input must be a non-empty JSON array.");
+      const keys = [...new Set(arr.flatMap((o) => Object.keys(o)))];
+      const esc = (x) => { const s = x == null ? "" : String(x); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      return [keys.join(","), ...arr.map((o) => keys.map((k) => esc(o[k])).join(","))].join("\n");
+    },
+  });
+
+  simpleTool({
+    id: "base64", name: "Base64 Encode / Decode", icon: "🔐",
+    description: "Encode text to Base64, or decode Base64 back to text (UTF-8 safe).",
+    keywords: "base64 encode decode developer",
+    button: "Encode ↓ / Decode ↑",
+    run(v) {
+      try { return decodeURIComponent(escape(atob(v.trim()))); }
+      catch { return btoa(unescape(encodeURIComponent(v))); }
+    },
+  });
+
+  simpleTool({
+    id: "url-codec", name: "URL Encode / Decode", icon: "🔗",
+    description: "Percent-encode text for URLs, or decode a percent-encoded string.",
+    keywords: "url encode decode percent developer",
+    button: "Encode ↓ / Decode ↑",
+    run(v) {
+      const t = v.trim();
+      try { const d = decodeURIComponent(t); if (encodeURIComponent(d) === t.replace(/\+/g, "%20")) return d; } catch {}
+      return encodeURIComponent(v);
+    },
+  });
+
+  ToolRegistry.register({
+    id: "hash-generator", name: "Hash Generator", category: "Data", icon: "#️⃣",
+    description: "SHA-1 / SHA-256 / SHA-384 / SHA-512 hashes of any text.",
+    keywords: "hash sha256 sha512 checksum developer security",
+    render(c, H) {
+      const io = H.textIO({ inputPlaceholder: "Text to hash…", outputPlaceholder: "Hashes appear here…" });
+      c.append(io.wrap, H.row(H.button("Generate Hashes", async () => {
+        io.err.textContent = "";
+        const data = new TextEncoder().encode(io.input.value);
+        const lines = [];
+        for (const algo of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) {
+          const buf = await crypto.subtle.digest(algo, data);
+          lines.push(algo + ":  " + [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
+        }
+        io.output.value = lines.join("\n");
+      })));
+    },
+  });
+
+  ToolRegistry.register({
+    id: "diff-checker", name: "Diff Checker", category: "Data", icon: "🔍",
+    description: "Compare two texts line by line — see what was added and removed.",
+    keywords: "diff compare text difference changes developer",
+    render(c, H) {
+      const a = document.createElement("textarea"); a.placeholder = "Original text…";
+      const b = document.createElement("textarea"); b.placeholder = "Changed text…";
+      const out = H.resultArea();
+      c.append(a, b, H.row(H.button("Compare", () => {
+        out.innerHTML = "";
+        const A = a.value.split("\n"), B = b.value.split("\n");
+        const setA = new Map(); A.forEach((l) => setA.set(l, (setA.get(l) || 0) + 1));
+        const setB = new Map(); B.forEach((l) => setB.set(l, (setB.get(l) || 0) + 1));
+        const pre = H.el("pre");
+        pre.style.whiteSpace = "pre-wrap"; pre.style.fontSize = "13.5px";
+        const lines = [];
+        const usedB = new Map();
+        for (const l of A) {
+          const avail = (setB.get(l) || 0) - (usedB.get(l) || 0);
+          if (avail > 0) { usedB.set(l, (usedB.get(l) || 0) + 1); lines.push("  " + l); }
+          else lines.push("− " + l);
+        }
+        const usedA = new Map();
+        for (const l of B) {
+          const avail = (setA.get(l) || 0) - (usedA.get(l) || 0);
+          if (avail > 0) usedA.set(l, (usedA.get(l) || 0) + 1);
+          else lines.push("+ " + l);
+        }
+        pre.textContent = lines.join("\n") || "(no lines)";
+        out.append(pre, H.el("p", "note", "− removed from original · + added in changed · unchanged lines shown plain. (Set-based line diff, order-insensitive.)"));
+      })), out);
+    },
+  });
+})();
