@@ -59,17 +59,19 @@ jobs:
       - name: Build web frontend (dist/)
         run: npm run build:web
 
-      # The updater signing decoder rejects ANY whitespace in the key
-      # (a trailing newline from a web-UI paste broke the v0.2.0 build).
-      # Strip all whitespace from the secret before the build sees it.
-      - name: Sanitize updater signing key
+      # The TAURI_SIGNING_PRIVATE_KEY secret stores the key HEX-ENCODED:
+      # the raw base64 key got corrupted when entered via the web UI
+      # (the build's decoder rejects any deviation). Hex ([0-9a-f] only)
+      # survives entry intact; decode it back to the exact key here.
+      - name: Decode updater signing key
         shell: bash
         env:
-          RAW_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RAW_HEX: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          CLEAN_KEY="$(printf '%s' "$RAW_KEY" | tr -d '[:space:]')"
-          echo "::add-mask::$CLEAN_KEY"
-          echo "TAURI_SIGNING_PRIVATE_KEY=$CLEAN_KEY" >> "$GITHUB_ENV"
+          KEY="$(node -e "process.stdout.write(Buffer.from(process.env.RAW_HEX, 'hex').toString())")"
+          echo "::add-mask::$KEY"
+          echo "TAURI_SIGNING_PRIVATE_KEY=$KEY" >> "$GITHUB_ENV"
+          echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" >> "$GITHUB_ENV"
 
       - name: Build Tauri app and (on tags) publish release
         uses: tauri-apps/tauri-action@v0
