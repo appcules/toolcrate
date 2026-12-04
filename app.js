@@ -154,4 +154,29 @@
   window.addEventListener("hashchange", route);
   renderSidebar();
   route();
+
+  // ---------- auto-update (Tauri app only; silent no-op in a browser) ----
+  // Checks the latest GitHub Release once, shortly after start. If a newer
+  // signed build exists, ask, then download + install + offer a restart.
+  // Any failure (offline, no release yet) is ignored by design.
+  async function checkForUpdates() {
+    const T = window.__TAURI__;
+    if (!T || !T.updater || !T.dialog) return;
+    try {
+      const update = await T.updater.check();
+      if (!update) return;
+      const ok = await T.dialog.confirm(
+        cfg.name + " " + update.version + " is available (you have " + update.currentVersion + "). Download and install it now?",
+        { title: "Update available", kind: "info" }
+      );
+      if (!ok) return;
+      await update.downloadAndInstall();
+      const restart = await T.dialog.confirm(
+        "Update installed. Restart " + cfg.name + " now to use the new version?",
+        { title: "Update ready", kind: "info" }
+      );
+      if (restart && T.process) await T.process.relaunch();
+    } catch (e) { /* stay silent */ }
+  }
+  setTimeout(checkForUpdates, 3000);
 })();

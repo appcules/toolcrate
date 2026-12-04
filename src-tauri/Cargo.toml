@@ -1,12 +1,15 @@
 [package]
 name = "toolcrate"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde_json = "1.0.154"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+tauri-plugin-process = "2.4.0"
+tauri-plugin-updater = "2.14.1"
