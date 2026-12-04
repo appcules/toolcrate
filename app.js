@@ -17,6 +17,32 @@
     return e;
   }
   function download(blob, filename) {
+    // Inside the Tauri app, webviews ignore blob-URL anchor downloads, so use
+    // the native Save dialog + direct file write instead. In a plain browser
+    // tab, a normal download link works fine.
+    const T = window.__TAURI__;
+    if (T && T.dialog && T.fs) {
+      const b = el("button", "btn", "💾 Save " + filename);
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          const path = await T.dialog.save({ defaultPath: filename });
+          if (path) {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            await T.fs.writeFile(path, bytes);
+            b.textContent = "✓ Saved " + filename;
+          } else {
+            b.disabled = false;
+          }
+        } catch (e) {
+          b.textContent = "⚠ Save failed — click to retry";
+          b.disabled = false;
+        }
+      });
+      const wrap = el("span");
+      wrap.append(b);
+      return wrap;
+    }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = filename;

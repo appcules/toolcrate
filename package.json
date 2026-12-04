@@ -12,6 +12,8 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "jszip": "^3.10.1",
     "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.3",

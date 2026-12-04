@@ -12,7 +12,8 @@
         "title": "ToolCrate",
         "width": 1180
       }
-    ]
+    ],
+    "withGlobalTauri": true
   },
   "build": {
     "devUrl": "http://localhost:1420",
