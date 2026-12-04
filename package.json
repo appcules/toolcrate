@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "serve": "python3 -m http.server 1420",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:web": "rm -rf dist && mkdir -p dist && cp index.html styles.css config.js app.js dist/ && cp -r tools vendor dist/"
   },
   "keywords": [],
   "author": "",
