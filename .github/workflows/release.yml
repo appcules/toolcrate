@@ -59,14 +59,25 @@ jobs:
       - name: Build web frontend (dist/)
         run: npm run build:web
 
+      # The updater signing decoder rejects ANY whitespace in the key
+      # (a trailing newline from a web-UI paste broke the v0.2.0 build).
+      # Strip all whitespace from the secret before the build sees it.
+      - name: Sanitize updater signing key
+        shell: bash
+        env:
+          RAW_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          CLEAN_KEY="$(printf '%s' "$RAW_KEY" | tr -d '[:space:]')"
+          echo "::add-mask::$CLEAN_KEY"
+          echo "TAURI_SIGNING_PRIVATE_KEY=$CLEAN_KEY" >> "$GITHUB_ENV"
+
       - name: Build Tauri app and (on tags) publish release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signs the updater artifacts (latest.json + .sig files). The key
-          # has no password; losing it means updates stop working, so it is
-          # backed up in the owner's password manager.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # TAURI_SIGNING_PRIVATE_KEY comes from the sanitize step above
+          # (via $GITHUB_ENV). The key has no password; losing it means
+          # updates stop working, so it is backed up by the owner.
         with:
           tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
           releaseName: "ToolCrate ${{ github.ref_name }}"
