@@ -1,0 +1,118 @@
+# ToolCrate release pipeline
+# Builds installers for Linux (.deb/.rpm), Windows (MSI + NSIS .exe) and
+# macOS (.dmg) and, on version tags (vX.Y.Z), publishes them to the GitLab
+# generic package registry and creates a GitLab Release.
+#
+# Jobs run on tags and when triggered manually from the GitLab UI
+# (Build > Pipelines > Run pipeline). They do not run on every push,
+# to conserve CI minutes.
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+stages:
+  - build
+  - release
+
+variables:
+  GIT_DEPTH: "20"
+
+# ---------------------------------------------------------------- Linux ----
+build:linux:
+  stage: build
+  image: rust:1-bookworm
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq curl file libxdo-dev libssl-dev
+      libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      patchelf rpm
+    - curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+    - apt-get install -y -qq nodejs
+    - rustup component add clippy || true
+  script:
+    - npm ci
+    - npm run build:web
+    - npx tauri build --bundles deb,rpm
+  artifacts:
+    name: "toolcrate-linux-$CI_COMMIT_REF_NAME"
+    paths:
+      - src-tauri/target/release/bundle/deb/*.deb
+      - src-tauri/target/release/bundle/rpm/*.rpm
+    expire_in: 30 days
+
+# -------------------------------------------------------------- Windows ----
+# Uses GitLab's SaaS Windows runners. If these are unavailable on the
+# project's plan, mirror the repo to GitHub and use the equivalent
+# GitHub Actions workflow (tauri-apps/tauri-action).
+build:windows:
+  stage: build
+  tags:
+    - saas-windows-medium-amd64
+  before_script:
+    - choco install -y nodejs-lts
+    - Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+    - .\rustup-init.exe -y --default-toolchain stable
+    - $env:Path = "$env:USERPROFILE\.cargo\bin;C:\Program Files\nodejs;" + $env:Path
+  script:
+    - npm ci
+    - npm run build:web
+    - npx tauri build
+  artifacts:
+    name: "toolcrate-windows-$CI_COMMIT_REF_NAME"
+    paths:
+      - src-tauri/target/release/bundle/msi/*.msi
+      - src-tauri/target/release/bundle/nsis/*.exe
+    expire_in: 30 days
+
+# ---------------------------------------------------------------- macOS ----
+build:macos:
+  stage: build
+  tags:
+    - saas-macos-medium-m1
+  allow_failure: true
+  before_script:
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    - export PATH="$HOME/.cargo/bin:$PATH"
+    - which node || brew install node
+  script:
+    - npm ci
+    - npm run build:web
+    - npx tauri build
+  artifacts:
+    name: "toolcrate-macos-$CI_COMMIT_REF_NAME"
+    paths:
+      - src-tauri/target/release/bundle/dmg/*.dmg
+    expire_in: 30 days
+
+# -------------------------------------------------------------- Release ----
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - job: build:linux
+      artifacts: true
+    - job: build:windows
+      artifacts: true
+    - job: build:macos
+      artifacts: true
+      optional: true
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - echo "Publishing release $CI_COMMIT_TAG to the package registry..."
+    - |
+      for f in $(find src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.exe' -o -name '*.dmg' \) 2>/dev/null); do
+        name=$(basename "$f")
+        echo "Uploading $name"
+        curl --fail --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+          --upload-file "$f" \
+          "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/toolcrate/${CI_COMMIT_TAG}/${name}"
+      done
+    - |
+      PKG="${CI_PROJECT_URL}/-/packages"
+      release-cli create \
+        --name "ToolCrate $CI_COMMIT_TAG" \
+        --tag-name "$CI_COMMIT_TAG" \
+        --description "ToolCrate $CI_COMMIT_TAG — local-first toolbox. Installers are in the package registry: $PKG (or the Appcules Store: https://appcules.com/#store)."
