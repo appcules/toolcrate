@@ -1,0 +1,357 @@
+// ToolCrate end-to-end tests: drives the real web build in headless Chrome,
+// feeds it real files, and verifies the actual outputs (page counts, pixel
+// dimensions, hashes, file contents) — not just that buttons exist.
+const fs = require("fs");
+const path = require("path");
+const http = require("http");
+const puppeteer = require("puppeteer");
+const { PDFDocument } = require("pdf-lib");
+const JSZip = require("jszip");
+const sharp = require("/home/hatch/workspace/appcules-logo/node_modules/sharp");
+const crypto = require("crypto");
+
+const ROOT = path.join(__dirname, "..");
+const DATA = path.join(__dirname, "data");
+const DL = path.join(__dirname, "downloads");
+fs.rmSync(DL, { recursive: true, force: true });
+fs.mkdirSync(DL, { recursive: true });
+
+const results = [];
+async function t(name, fn) {
+  try { await fn(); results.push(["PASS", name]); console.log("PASS  " + name); }
+  catch (e) { results.push(["FAIL", name + " :: " + e.message]); console.log("FAIL  " + name + " :: " + e.message); }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg || "assertion failed"); }
+
+const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json" };
+const server = http.createServer((req, res) => {
+  const p = path.join(ROOT, req.url === "/" ? "index.html" : req.url.split("?")[0]);
+  fs.readFile(p, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "Content-Type": MIME[path.extname(p)] || "application/octet-stream" });
+    res.end(buf);
+  });
+});
+
+async function waitDownload(namePart, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const hit = fs.readdirSync(DL).find((f) => f.includes(namePart) && !f.endsWith(".crdownload"));
+    if (hit) return path.join(DL, hit);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("download did not appear: " + namePart + " (dir has: " + fs.readdirSync(DL).join(",") + ")");
+}
+
+(async () => {
+  await new Promise((r) => server.listen(8901, r));
+  const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
+  const page = await browser.newPage();
+  const cdp = await page.createCDPSession();
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: DL });
+  page.on("pageerror", (e) => console.log("  [pageerror]", e.message));
+
+  async function gotoTool(id) {
+    await page.goto("http://localhost:8901/#/tool/" + id, { waitUntil: "networkidle0" });
+    await page.waitForSelector("#toolBody > *");
+  }
+  async function upload(selectorFiles) {
+    const input = await page.waitForSelector('#toolBody input[type="file"]');
+    await input.uploadFile(...selectorFiles);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  async function clickBtn(text) {
+    const btns = await page.$$("#toolBody .btn");
+    for (const b of btns) {
+      const label = await b.evaluate((e) => e.textContent);
+      if (label.includes(text)) { await b.click(); return; }
+    }
+    throw new Error("button not found: " + text);
+  }
+  async function clickDownload() {
+    const link = await page.waitForSelector("#toolBody a.dl", { timeout: 10000 });
+    await link.click();
+  }
+  async function textareas() { return page.$$("#toolBody textarea"); }
+  async function outputOf(idx = 1) {
+    const tas = await textareas();
+    return tas[idx].evaluate((e) => e.value);
+  }
+
+  // ---------- shell ----------
+  await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
+  await t("home renders all 28 tool cards", async () => {
+    const n = await page.$$eval(".card", (els) => els.length);
+    assert(n === 28, "cards=" + n);
+  });
+  await t("search filters cards", async () => {
+    await page.type("#search", "merge");
+    await new Promise((r) => setTimeout(r, 200));
+    const names = await page.$$eval(".card h3", (els) => els.map((e) => e.textContent));
+    assert(names.some((x) => x.includes("Merge PDF")), "merge not in: " + names);
+    await page.$eval("#search", (e) => { e.value = ""; e.dispatchEvent(new Event("input")); });
+  });
+
+  // ---------- data / text tools ----------
+  await gotoTool("json-formatter");
+  await t("JSON formatter pretty-prints", async () => {
+    const [inp] = await textareas();
+    await inp.type('{"b":1,"a":[1,2]}');
+    await clickBtn("Format JSON");
+    assert((await outputOf()) === JSON.stringify({ b: 1, a: [1, 2] }, null, 2), "output mismatch: " + (await outputOf()));
+  });
+  await t("JSON formatter reports invalid JSON", async () => {
+    const [inp] = await textareas();
+    await inp.evaluate((e) => (e.value = "{oops"));
+    await clickBtn("Format JSON");
+    const err = await page.$eval("#toolBody .error", (e) => e.textContent);
+    assert(err.length > 0, "no error shown");
+  });
+
+  await gotoTool("csv-to-json");
+  await t("CSV→JSON converts rows to objects", async () => {
+    const [inp] = await textareas();
+    await inp.evaluate((e, v) => (e.value = v), fs.readFileSync(path.join(DATA, "data.csv"), "utf8"));
+    await clickBtn("Convert to JSON");
+    const rows = JSON.parse(await outputOf());
+    assert(rows.length === 3 && rows[1].name === "Alan" && rows[2].city === "New York", "rows wrong: " + JSON.stringify(rows));
+  });
+
+  await gotoTool("json-to-csv");
+  await t("JSON→CSV converts objects to CSV", async () => {
+    const [inp] = await textareas();
+    await inp.evaluate((e, v) => (e.value = v), fs.readFileSync(path.join(DATA, "data.json"), "utf8"));
+    await clickBtn("Convert to CSV");
+    const out = await outputOf();
+    assert(out.split("\n")[0] === "name,age" && out.includes("Alan,41"), "csv wrong: " + out);
+  });
+
+  await gotoTool("base64");
+  await t("Base64 encodes and decodes UTF-8 text", async () => {
+    const [inp] = await textareas();
+    await inp.type("hello ✓ world");
+    await clickBtn("Encode");
+    const enc = await outputOf();
+    assert(enc === Buffer.from("hello ✓ world", "utf8").toString("base64"), "enc=" + enc);
+    await inp.evaluate((e, v) => (e.value = v), enc);
+    await clickBtn("Encode");
+    assert((await outputOf()) === "hello ✓ world", "decode failed");
+  });
+
+  await gotoTool("hash-generator");
+  await t("Hash generator matches known SHA-256 of 'abc'", async () => {
+    const [inp] = await textareas();
+    await inp.type("abc");
+    await clickBtn("Generate Hashes");
+    const out = await outputOf();
+    const expected = crypto.createHash("sha256").update("abc").digest("hex");
+    assert(out.includes("SHA-256:  " + expected), "hash mismatch");
+  });
+
+  await gotoTool("word-counter");
+  await t("Word counter counts words/chars/sentences", async () => {
+    const ta = await page.waitForSelector("#toolBody textarea");
+    await ta.evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event("input")); }, "One two three. Four five!");
+    const table = await page.$eval("#toolBody table", (e) => e.textContent);
+    assert(table.includes("Words") && table.includes("5"), "table: " + table.replace(/\s+/g, " "));
+  });
+
+  await gotoTool("case-converter");
+  await t("Case converter makes camelCase and snake_case", async () => {
+    const [inp] = await textareas();
+    await inp.type("hello wide world");
+    await clickBtn("camelCase");
+    assert((await outputOf()) === "helloWideWorld", "camel wrong");
+    await clickBtn("snake_case");
+    assert((await outputOf()) === "hello_wide_world", "snake wrong");
+  });
+
+  await gotoTool("password-generator");
+  await t("Password generator yields 20-char password", async () => {
+    const out = await page.$eval("#toolBody .result textarea", (e) => e.value);
+    assert(out.length === 20, "len=" + out.length);
+  });
+
+  await gotoTool("uuid-generator");
+  await t("UUID generator yields 5 valid v4 UUIDs", async () => {
+    await clickBtn("Generate UUIDs");
+    const lines = (await outputOf()).trim().split("\n");
+    assert(lines.length === 5 && lines.every((l) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(l)), "uuids: " + lines);
+  });
+
+  await gotoTool("timestamp-converter");
+  await t("Timestamp converter converts unix seconds", async () => {
+    const inp = await page.waitForSelector('#toolBody input[type="text"]');
+    await inp.type("1764800000");
+    await clickBtn("Convert");
+    const table = await page.$eval("#toolBody table", (e) => e.textContent);
+    assert(table.includes(new Date(1764800000 * 1000).toISOString()), "table: " + table.replace(/\s+/g, " "));
+  });
+
+  await gotoTool("color-converter");
+  await t("Color converter: #D97757 = rgb(217, 119, 87)", async () => {
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(body.includes("rgb(217, 119, 87)"), "body: " + body.replace(/\s+/g, " ").slice(0, 200));
+  });
+
+  await gotoTool("diff-checker");
+  await t("Diff checker marks added/removed lines", async () => {
+    const [a, b] = await textareas();
+    await a.type("alpha\nbeta\ngamma");
+    await b.type("alpha\ndelta\ngamma");
+    await clickBtn("Compare");
+    const pre = await page.$eval("#toolBody pre", (e) => e.textContent);
+    assert(pre.includes("− beta") && pre.includes("+ delta"), "diff: " + pre);
+  });
+
+  await gotoTool("qr-generator");
+  await t("QR generator produces a downloadable PNG", async () => {
+    const inp = await page.waitForSelector('#toolBody input[type="text"]');
+    await inp.type("https://appcules.com");
+    await clickBtn("Generate QR Code");
+    await clickDownload();
+    const f = await waitDownload("qrcode.png");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0x89 && buf[1] === 0x50, "not a PNG");
+  });
+
+  // ---------- utilities ----------
+  await gotoTool("unit-converter");
+  await t("Unit converter: 1 mile = 1.609344 km", async () => {
+    const sels = await page.$$("#toolBody select");
+    await sels[1].evaluate((e) => { e.value = "mile"; e.dispatchEvent(new Event("change")); });
+    await sels[2].evaluate((e) => { e.value = "kilometer"; e.dispatchEvent(new Event("change")); });
+    const body = await page.$eval("#toolBody .result", (e) => e.textContent);
+    assert(body.includes("1.609344"), "result: " + body);
+  });
+
+  await gotoTool("percentage-calculator");
+  await t("Percentage: 20% of 150 = 30", async () => {
+    const [a, b] = await page.$$("#toolBody input[type=number]");
+    await a.type("20"); await b.type("150");
+    await clickBtn("X% of Y");
+    const body = await page.$eval("#toolBody .result", (e) => e.textContent);
+    assert(body.includes("= 30"), "result: " + body);
+  });
+
+  await gotoTool("bmi-calculator");
+  await t("BMI: 5ft9in 170lb ≈ 25.1", async () => {
+    await clickBtn("Calculate BMI");
+    const body = await page.$eval("#toolBody .result", (e) => e.textContent);
+    assert(body.includes("25.1"), "result: " + body);
+  });
+
+  await gotoTool("zip-creator");
+  await t("ZIP creator bundles two files", async () => {
+    await upload([path.join(DATA, "notes.txt"), path.join(DATA, "data.csv")]);
+    await clickBtn("Create ZIP");
+    await clickDownload();
+    const f = await waitDownload("archive.zip");
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    assert(zip.file("notes.txt") && zip.file("data.csv"), "zip contents: " + Object.keys(zip.files));
+  });
+
+  // ---------- PDF tools ----------
+  await gotoTool("merge-pdf");
+  await t("Merge PDF: 3 + 2 pages = 5", async () => {
+    await upload([path.join(DATA, "doc-a.pdf"), path.join(DATA, "doc-b.pdf")]);
+    await clickBtn("Merge PDFs");
+    await clickDownload();
+    const f = await waitDownload("merged.pdf");
+    const doc = await PDFDocument.load(fs.readFileSync(f));
+    assert(doc.getPageCount() === 5, "pages=" + doc.getPageCount());
+  });
+
+  await gotoTool("split-pdf");
+  await t("Split PDF: range 2-3 gives 2 pages", async () => {
+    await upload([path.join(DATA, "doc-a.pdf")]);
+    const range = await page.waitForSelector('#toolBody input[type="text"]');
+    await range.type("2-3");
+    await clickBtn("Split PDF");
+    await clickDownload();
+    const f = await waitDownload("pages-2-3.pdf");
+    const doc = await PDFDocument.load(fs.readFileSync(f));
+    assert(doc.getPageCount() === 2, "pages=" + doc.getPageCount());
+  });
+  await t("Split PDF: no range gives per-page ZIP of 3", async () => {
+    await page.$eval('#toolBody input[type="text"]', (e) => (e.value = ""));
+    await clickBtn("Split PDF");
+    await clickDownload();
+    const f = await waitDownload("split-pages.zip");
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    const names = Object.keys(zip.files).filter((x) => x.endsWith(".pdf"));
+    assert(names.length === 3, "zip pdfs: " + names);
+  });
+
+  await gotoTool("rotate-pdf");
+  await t("Rotate PDF: page rotation becomes 90°", async () => {
+    await upload([path.join(DATA, "doc-a.pdf")]);
+    await clickBtn("Rotate PDF");
+    await clickDownload();
+    const f = await waitDownload("rotated.pdf");
+    const doc = await PDFDocument.load(fs.readFileSync(f));
+    assert(doc.getPage(0).getRotation().angle === 90, "angle=" + doc.getPage(0).getRotation().angle);
+  });
+
+  await gotoTool("images-to-pdf");
+  await t("Images→PDF: 2 images = 2 pages", async () => {
+    await upload([path.join(DATA, "photo1.png"), path.join(DATA, "photo2.jpg")]);
+    await clickBtn("Make PDF");
+    await clickDownload();
+    const f = await waitDownload("images.pdf");
+    const doc = await PDFDocument.load(fs.readFileSync(f));
+    assert(doc.getPageCount() === 2, "pages=" + doc.getPageCount());
+  });
+
+  // ---------- image tools ----------
+  await gotoTool("image-convert");
+  await t("Image convert: PNG → JPG has JPEG magic bytes", async () => {
+    await upload([path.join(DATA, "photo1.png")]);
+    const sel = await page.waitForSelector("#toolBody select");
+    await sel.evaluate((e) => (e.value = "image/jpeg"));
+    await clickBtn("Convert");
+    await clickDownload();
+    const f = await waitDownload("photo1.jpg");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+  });
+
+  await gotoTool("image-resize");
+  await t("Image resize: 800px wide → 100px JPG", async () => {
+    await upload([path.join(DATA, "photo1.png")]);
+    const w = await page.waitForSelector('#toolBody input[type="number"]');
+    await w.evaluate((e) => (e.value = "100"));
+    await clickBtn("Resize & Compress");
+    await clickDownload();
+    const f = await waitDownload("photo1-small.jpg");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 100 && meta.height === 75, "dims=" + meta.width + "x" + meta.height);
+  });
+
+  await gotoTool("image-rotate");
+  await t("Image rotate 90° swaps dimensions", async () => {
+    await upload([path.join(DATA, "small.png")]); // 200x100
+    await clickBtn("90° right");
+    await clickDownload();
+    const f = await waitDownload("small-edited.png");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 100 && meta.height === 200, "dims=" + meta.width + "x" + meta.height);
+  });
+
+  await gotoTool("image-filter");
+  await t("Image filter: grayscale output has R=G=B pixels", async () => {
+    await upload([path.join(DATA, "photo1.png")]); // solid (217,119,87)
+    await clickBtn("Apply Filter");
+    await clickDownload();
+    const f = await waitDownload("photo1-filtered.png");
+    const { data, info } = await sharp(f).raw().toBuffer({ resolveWithObject: true });
+    assert(data[0] === data[1] && data[1] === data[2], "pixel=" + data[0] + "," + data[1] + "," + data[2] + " info=" + JSON.stringify(info));
+  });
+
+  await browser.close();
+  server.close();
+  const fails = results.filter(([s]) => s === "FAIL");
+  console.log("\n==== SUMMARY: " + (results.length - fails.length) + "/" + results.length + " passed ====");
+  fails.forEach(([, n]) => console.log("FAILED:", n));
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { console.error("HARNESS ERROR:", e); process.exit(2); });

@@ -1,4 +1,5 @@
 node_modules/
 src-tauri/target/
 dist/
+tests/downloads/
 .DS_Store
