@@ -43,6 +43,19 @@ network surface** — the webview does everything.
 Libraries (all vendored in `vendor/`, no CDN): pdf-lib (MIT), JSZip (MIT),
 qrcode-generator (MIT).
 
+## Community: bugs, feature requests, discussion
+
+- **Found a bug?** Open an issue and pick the **Bug Report** template:
+  https://gitlab.com/anand12gupta/toolcrate/-/issues
+- **Want a tool or improvement?** Same place, **Feature Request** template.
+- **Questions, ideas, tips?** Use the **Discussion** template on issues, and
+  see the project **Wiki** for guides and FAQs:
+  https://gitlab.com/anand12gupta/toolcrate/-/wikis/home
+
+A free GitLab account is all you need to participate. Please don't attach
+private files to issues — ToolCrate never uploads your files, and issue
+reports shouldn't either.
+
 ## Extending it
 
 See **ADDING_TOOLS.md** — a tool is a single `ToolRegistry.register({...})`
