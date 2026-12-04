@@ -45,14 +45,14 @@ qrcode-generator (MIT).
 
 ## Community: bugs, feature requests, discussion
 
-- **Found a bug?** Open an issue and pick the **Bug Report** template:
-  https://gitlab.com/anand12gupta/toolcrate/-/issues
-- **Want a tool or improvement?** Same place, **Feature Request** template.
-- **Questions, ideas, tips?** Use the **Discussion** template on issues, and
-  see the project **Wiki** for guides and FAQs:
-  https://gitlab.com/anand12gupta/toolcrate/-/wikis/home
+- **Found a bug?** Open an issue and pick the **Bug report** template:
+  https://github.com/appcules/toolcrate/issues
+- **Want a tool or improvement?** Same place, **Feature request** template.
+- **Questions, ideas, tips?** Head to **Discussions**:
+  https://github.com/appcules/toolcrate/discussions — and see the **Wiki**
+  for guides and FAQs: https://github.com/appcules/toolcrate/wiki
 
-A free GitLab account is all you need to participate. Please don't attach
+A free GitHub account is all you need to participate. Please don't attach
 private files to issues — ToolCrate never uploads your files, and issue
 reports shouldn't either.
 
