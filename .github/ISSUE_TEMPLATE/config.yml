@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Community discussions
+    url: https://github.com/appcules/toolcrate/discussions
+    about: Questions, ideas and show-and-tell belong in Discussions
+  - name: Wiki — guides and FAQ
+    url: https://github.com/appcules/toolcrate/wiki
+    about: Installation guide, FAQ and the privacy ground rules
