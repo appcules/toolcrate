@@ -234,6 +234,31 @@ async function waitDownload(namePart, timeout = 15000) {
     assert(body.includes("= 30"), "result: " + body);
   });
 
+  await gotoTool("age-calculator");
+  await t("Age calculator: typed DOB 2/15/1919 computes (no native date picker)", async () => {
+    assert(await page.$("#toolBody input[type=date]") === null, "native date input still present");
+    const [mm, dd, yy] = await page.$$("#toolBody input[type=text]");
+    await mm.type("2"); await dd.type("15"); await yy.type("1919");
+    await clickBtn("Calculate Age");
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    const birth = new Date(1919, 1, 15), now = new Date();
+    let y = now.getFullYear() - birth.getFullYear();
+    let m = now.getMonth() - birth.getMonth();
+    if (now.getDate() < birth.getDate()) m--;
+    if (m < 0) { y--; m += 12; }
+    assert(body.includes(y + " years, " + m + " months"), "age line: " + body.slice(0, 200));
+    const days = Math.floor((now - birth) / 86400000);
+    assert(body.includes(days.toLocaleString()), "total days: " + body.slice(0, 200));
+  });
+  await t("Age calculator: Feb 30 rejected as not a real date", async () => {
+    const [mm, dd, yy] = await page.$$("#toolBody input[type=text]");
+    await mm.evaluate((e) => { e.value = ""; }); await dd.evaluate((e) => { e.value = ""; }); await yy.evaluate((e) => { e.value = ""; });
+    await mm.type("2"); await dd.type("30"); await yy.type("2000");
+    await clickBtn("Calculate Age");
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(body.includes("not a real calendar date"), "expected validation error: " + body.slice(0, 200));
+  });
+
   await gotoTool("bmi-calculator");
   await t("BMI: 5ft9in 170lb ≈ 25.1", async () => {
     await clickBtn("Calculate BMI");

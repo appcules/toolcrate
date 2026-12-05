@@ -78,12 +78,28 @@
     description: "Exact age from a date of birth — years, months, days, and total days lived.",
     keywords: "age calculator birthday dob years old",
     render(c, H) {
-      const dob = document.createElement("input"); dob.type = "date";
+      // Typed month/day/year fields instead of <input type="date">: the native
+      // date picker gives no text entry on Android and makes far-past years
+      // (e.g. 1919) practically unreachable. Typing works the same everywhere.
+      const mk = (label, ph, max) => {
+        const i = document.createElement("input");
+        i.type = "text"; i.inputMode = "numeric"; i.placeholder = ph; i.maxLength = max;
+        i.setAttribute("aria-label", label);
+        const w = H.el("div", null); w.style.flex = "1";
+        const l = H.el("label", null, label); l.style.display = "block";
+        w.append(l, i); return { w, i };
+      };
+      const mo = mk("Month", "MM", 2), dy = mk("Day", "DD", 2), yr = mk("Year", "YYYY", 4);
+      const fields = H.el("div", null); fields.style.display = "flex"; fields.style.gap = "8px";
+      fields.append(mo.w, dy.w, yr.w);
       const out = H.resultArea();
-      c.append(H.row(H.el("label", null, "Date of birth:"), dob), H.row(H.button("Calculate Age", () => {
+      c.append(H.row(H.el("label", null, "Date of birth:"), fields), H.row(H.button("Calculate Age", () => {
         out.innerHTML = "";
-        if (!dob.value) return out.append(H.el("div", "error", "Pick a date of birth."));
-        const birth = new Date(dob.value + "T00:00:00");
+        const m0 = parseInt(mo.i.value, 10), d0 = parseInt(dy.i.value, 10), y0 = parseInt(yr.i.value, 10);
+        if (!m0 || !d0 || !y0) return out.append(H.el("div", "error", "Type the full date of birth — month, day and year (e.g. 2 / 15 / 1919)."));
+        const birth = new Date(y0, m0 - 1, d0);
+        if (birth.getFullYear() !== y0 || birth.getMonth() !== m0 - 1 || birth.getDate() !== d0)
+          return out.append(H.el("div", "error", "That is not a real calendar date — check the month and day."));
         const now = new Date();
         if (birth > now) return out.append(H.el("div", "error", "That date is in the future."));
         let y = now.getFullYear() - birth.getFullYear();
