@@ -5,6 +5,22 @@ tools that run **entirely on the user's device**. No uploads, no sign-up, no
 server, works offline. Inspired by the architecture of viral browser-tool
 sites — built from scratch, all code in this repo.
 
+## Download
+
+Grab the current release (v0.2.0) from
+https://github.com/appcules/toolcrate/releases/tag/v0.2.0 — or via the
+Appcules Store at https://appcules.com/#store
+
+- **Windows** — `ToolCrate_0.2.0_x64-setup.exe` (or the `.msi`)
+- **macOS** — `ToolCrate_0.2.0_universal.dmg` (Apple Silicon & Intel)
+- **Linux** — `.deb`, `.rpm`, or AppImage
+- **Android** — `ToolCrate_0.2.0_android.apk` (Android 7.0+, sideload install)
+- **iOS** — 🔜 in progress: the same codebase builds for iPhone/iPad, pending
+  Apple Developer Program approval.
+
+Desktop builds **auto-update**: once you're on v0.2.0 or later, new versions
+arrive in one click.
+
 ## Run it (web)
 
 ```sh
@@ -29,7 +45,19 @@ The Tauri config (`src-tauri/tauri.conf.json`) points `frontendDist` at the
 repo root and sets a restrictive CSP. The app has **no Rust commands and no
 network surface** — the webview does everything.
 
-## What's inside (v0.1.0 — 28 tools)
+### Mobile (Android today, iOS next)
+
+The same codebase builds for mobile with Tauri:
+
+```sh
+npm run tauri android build   # signed APK (release keystore required)
+npm run tauri ios build       # once Apple Developer enrollment is complete
+```
+
+The Android project lives in `src-tauri/gen/android/` and the shared entry
+point is `src-tauri/src/lib.rs`.
+
+## What's inside (v0.2.0 — 28 tools)
 
 - **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF
 - **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters
@@ -64,6 +92,8 @@ can generate new tools as drop-in modules.
 
 ## Roadmap
 
+- **iOS release** on the App Store / TestFlight once Apple Developer
+  enrollment is approved.
 - Part 2: AI tool-builder ("describe a tool, get a tool") with a lint/sandbox
   pass that rejects network calls in generated code.
 - More tools: PDF→images, OCR (tesseract.js WASM), audio trim (ffmpeg.wasm),
