@@ -3,3 +3,7 @@ src-tauri/target/
 dist/
 tests/downloads/
 .DS_Store
+
+# Android signing + build logs (local only)
+keystore.properties
+*.log
