@@ -37,7 +37,9 @@ h1 { font-size: 27px; margin: 0 0 6px; }
 .back { background: none; border: 1px solid var(--border); color: var(--muted); padding: 7px 13px; border-radius: 9px; cursor: pointer; margin-bottom: 16px; }
 .back:hover { color: var(--text); border-color: var(--accent); }
 .tool-body { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px; }
-.footer { padding: 14px 20px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); text-align: center; }
+.footer { padding: 14px 20px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; }
+.footer .update-area { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.footer .update-btn { padding: 6px 12px; font-size: 13px; }
 /* shared tool UI */
 .dropzone { border: 2px dashed var(--border); border-radius: var(--radius); padding: 28px; text-align: center; color: var(--muted); cursor: pointer; margin-bottom: 14px; }
 .dropzone:hover, .dropzone.over { border-color: var(--accent); color: var(--text); }

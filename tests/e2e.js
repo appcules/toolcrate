@@ -92,6 +92,173 @@ async function waitDownload(namePart, timeout = 15000) {
     await page.$eval("#search", (e) => { e.value = ""; e.dispatchEvent(new Event("input")); });
   });
 
+  // ---------- update UX (v0.3.1) ----------
+  // The version must be visible and the manual check must always answer.
+  // Tauri-mode cases run on separate pages with a mocked window.__TAURI__
+  // injected before any app script; dialog calls are recorded with
+  // timestamps so the manual click (not the 3s auto-check, which shares
+  // the same prompt text when an update exists) is what gets asserted.
+  await t("Footer shows the app version and a Check for updates button", async () => {
+    const note = await page.$eval("#footerNote", (e) => e.textContent);
+    assert(note.includes("ToolCrate v0.3.1"), "footer: " + note);
+    const btn = await page.$eval("#updateBtn", (e) => e.textContent);
+    assert(btn.includes("Check for updates"), "button label: " + btn);
+  });
+  await t("Manual update check in a plain browser points at the installed app", async () => {
+    await page.click("#updateBtn");
+    await page.waitForFunction(() => document.querySelector("#updateStatus").textContent.length > 0);
+    const s = await page.$eval("#updateStatus", (e) => e.textContent);
+    assert(s.includes("installed") && s.includes("browser copy"), "status: " + s);
+  });
+
+  async function updatePage(scenario) {
+    const p = await browser.newPage();
+    p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
+    await p.evaluateOnNewDocument((sc) => {
+      const calls = { confirm: [], message: [], downloads: 0, checks: 0 };
+      window.__updateCalls = calls;
+      const fakeUpdate = {
+        version: "0.4.0",
+        currentVersion: "0.3.1",
+        downloadAndInstall: async () => { calls.downloads++; },
+      };
+      window.__TAURI__ = {
+        updater: {
+          check: async () => {
+            calls.checks++;
+            if (sc === "available") return fakeUpdate;
+            if (sc === "none") return null;
+            throw new Error("mock network failure");
+          },
+        },
+        dialog: {
+          confirm: async (msg) => { calls.confirm.push({ msg, at: Date.now() }); return false; },
+          message: async (msg) => { calls.message.push({ msg, at: Date.now() }); },
+        },
+        process: { relaunch: async () => {} },
+      };
+    }, scenario);
+    await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
+    return p;
+  }
+
+  await t("Manual check: update available → prompt names both versions", async () => {
+    const p = await updatePage("available");
+    try {
+      const clickedAt = Date.now();
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.confirm.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      const prompt = calls.confirm.find((c) => c.at >= clickedAt) || calls.confirm[0];
+      assert(prompt.msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + prompt.msg);
+      assert(prompt.msg.includes("Download and install it now?"), "prompt: " + prompt.msg);
+    } finally { await p.close(); }
+  });
+  await t("Manual check: no update → 'You're up to date' dialog", async () => {
+    const p = await updatePage("none");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.confirm.length === 0, "unexpected install prompt");
+    } finally { await p.close(); }
+  });
+  await t("Manual check: check() rejects → plain-language failure dialog", async () => {
+    const p = await updatePage("error");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      assert(calls.message[0].msg.includes("Couldn't check for updates"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("internet connection"), "message: " + calls.message[0].msg);
+      assert(!calls.message[0].msg.includes("mock network failure"), "raw error leaked: " + calls.message[0].msg);
+    } finally { await p.close(); }
+  });
+
+  // ---------- update check on Android (v0.3.1, Issue #2) ----------
+  // Android has no updater plugin: the manual check fetches latest.json
+  // itself, and the launch check must make NO network request at all.
+  // These pages run with an Android user agent, a mocked window.fetch,
+  // and a __TAURI__ with dialog + opener but deliberately NO updater.
+  async function androidUpdatePage(scenario) {
+    const p = await browser.newPage();
+    p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
+    await p.setUserAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+    await p.evaluateOnNewDocument((sc) => {
+      const calls = { confirm: [], message: [], opened: [], fetches: 0, fetchUrls: [] };
+      window.__androidCalls = calls;
+      window.fetch = async (url) => {
+        calls.fetches++;
+        calls.fetchUrls.push(String(url));
+        if (sc === "error") throw new Error("mock offline");
+        const version = sc === "newer" ? "0.4.0" : "0.3.1";
+        return { ok: true, json: async () => ({ version, notes: "", pub_date: "", platforms: {} }) };
+      };
+      window.__TAURI__ = {
+        dialog: {
+          confirm: async (msg) => { calls.confirm.push({ msg, at: Date.now() }); return true; },
+          message: async (msg) => { calls.message.push({ msg, at: Date.now() }); },
+        },
+        opener: { openUrl: async (url) => { calls.opened.push(url); } },
+        process: { relaunch: async () => {} },
+      };
+    }, scenario);
+    await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
+    return p;
+  }
+
+  await t("Android manual check: newer release → prompt, then browser opens the exact APK URL", async () => {
+    const p = await androidUpdatePage("newer");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.opened.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.fetchUrls[0] === "https://github.com/appcules/toolcrate/releases/latest/download/latest.json", "fetch URL: " + calls.fetchUrls[0]);
+      assert(calls.confirm.length === 1, "confirm calls: " + calls.confirm.length);
+      assert(calls.confirm[0].msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + calls.confirm[0].msg);
+      assert(calls.confirm[0].msg.includes("Download it now?"), "prompt: " + calls.confirm[0].msg);
+      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/latest/download/ToolCrate_0.4.0_android.apk", "opened: " + calls.opened[0]);
+      const s = await p.$eval("#updateStatus", (e) => e.textContent);
+      assert(s.includes("Download started in your browser"), "status: " + s);
+    } finally { await p.close(); }
+  });
+  await t("Android manual check: same version → 'You're up to date', nothing opened", async () => {
+    const p = await androidUpdatePage("current");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.confirm.length === 0, "unexpected download prompt");
+      assert(calls.opened.length === 0, "unexpected browser open: " + calls.opened);
+    } finally { await p.close(); }
+  });
+  await t("Android manual check: fetch rejects → plain-language failure dialog", async () => {
+    const p = await androidUpdatePage("error");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.message[0].msg.includes("Couldn't check for updates"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("internet connection"), "message: " + calls.message[0].msg);
+      assert(!calls.message[0].msg.includes("mock offline"), "raw error leaked: " + calls.message[0].msg);
+      assert(calls.opened.length === 0, "unexpected browser open: " + calls.opened);
+    } finally { await p.close(); }
+  });
+  await t("Android launch: the auto-check makes NO network request and shows nothing", async () => {
+    const p = await androidUpdatePage("newer");
+    try {
+      await new Promise((r) => setTimeout(r, 3800)); // the auto-check fires at 3s
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.fetches === 0, "auto-check fetched " + calls.fetches + " time(s): " + calls.fetchUrls);
+      assert(calls.confirm.length === 0 && calls.message.length === 0 && calls.opened.length === 0,
+        "auto-check produced UI: " + JSON.stringify(calls));
+    } finally { await p.close(); }
+  });
+
   // ---------- data / text tools ----------
   await gotoTool("json-formatter");
   await t("JSON formatter pretty-prints", async () => {
