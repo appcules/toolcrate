@@ -56,7 +56,8 @@ async function main() {
 
     const list = await rpc("tools/list", {});
     const tools = (list.result && list.result.tools) || [];
-    check("tools/list: exactly the 30 eligible tools", tools.length === 30, "got " + tools.length);
+    const expected = require("../cli/load").registry.tools.filter((t) => t.cli && t.cli.mcp === true).length;
+    check("tools/list: exactly the eligible tools (" + expected + ")", tools.length === expected, "got " + tools.length);
     check("tools/list: every tool has an object inputSchema", tools.every((t) => t.inputSchema && t.inputSchema.type === "object"));
     const compress = tools.find((t) => t.name === "compress-pdf");
     check("tools/list: compress-pdf schema carries its options", !!(compress && compress.inputSchema.properties.options && compress.inputSchema.properties.options.properties.mode));
