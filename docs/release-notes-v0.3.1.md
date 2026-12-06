@@ -15,6 +15,14 @@ in silence. Fair criticism. Now it isn't invisible:
   go through (with a plain-language nudge to check your connection and try
   again). The automatic launch check still stays quiet unless there's
   actually something to install.
+- **Android gets a check too:** the Android app has no built-in updater,
+  so its "Check for updates" button now looks up the latest release
+  itself. If there's a newer version, it offers to download the new APK
+  in your browser — you tap the downloaded file and the Android installer
+  updates ToolCrate in place. True to the local-first promise, this is
+  **manual only**: the Android app never checks on launch and never
+  makes a network request in the background — the one and only call
+  happens when you tap the button.
 
 No new tools in this one — ToolCrate still has **29 tools**, all running
 100% locally and offline.
@@ -26,6 +34,10 @@ No new tools in this one — ToolCrate still has **29 tools**, all running
   "Check for updates" in the footer.
 - **On v0.1.x:** download v0.3.1 manually once — auto-update exists from
   v0.2.0 onward, so this is the last manual download you'll need.
+- **On Android:** open ToolCrate and tap "Check for updates" in the
+  footer — if v0.3.1 is newer than what you have, it will offer the APK
+  download right there. (On v0.3.0 the button can't check yet, so this
+  one is a manual download from the link below — the last one.)
 
 ## Downloads
 
