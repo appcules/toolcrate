@@ -1,6 +1,8 @@
 # Design: Wildlife & Bird Finder (Issue #15)
 
-Status: **Draft for Anand's approval — design only, nothing built.**
+Status: **Approved by Anand, Dec 6, 2026 — all four recommendations
+in §7 accepted, including the §3.1 bring-your-own-model amendment
+and the §3 license-provenance gate. Phase 0 is the next step.**
 Requested: Dec 6, 2026, from the ToolCrate user group (via Anand):
 "Searching for content in images. Ex images of tanagers." Anand
 decided the same day: this is a **separate, dedicated wildlife/bird
@@ -150,7 +152,7 @@ the web build fetches from the same pinned URL.
 - **Phase 3** — CLI/MCP tag export/search, if the tag format has
   proven stable.
 
-## 7. Decisions needed from Anand
+## 7. Decisions (approved by Anand, Dec 6, 2026)
 
 1. **Model license stance** — ⭐ ship the commercially clean
    iNaturalist-CC bird model as the default pack; NABirds reachable
