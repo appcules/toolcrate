@@ -294,7 +294,13 @@
         // a lossless PNG intermediate so the JPG is encoded exactly once,
         // at the user's chosen quality, after orientation is applied.
         const heic2any = await loadHeic2any();
-        const decoded = await heic2any({ blob: file, toType: "image/png" });
+        // heic2any never settles its promise if its worker/WASM is blocked
+        // (e.g. by a CSP that refuses WebAssembly) — race it against a
+        // timeout so the file fails with an error instead of hanging.
+        const decoded = await Promise.race([
+          heic2any({ blob: file, toType: "image/png" }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("HEIC decoder timed out.")), 90000)),
+        ]);
         const pngBlob = Array.isArray(decoded) ? decoded[0] : decoded;
         if (window.createImageBitmap) return await createImageBitmap(pngBlob);
         return await H.readImage(pngBlob);
