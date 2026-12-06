@@ -16,9 +16,9 @@ const DATA = path.join(__dirname, "data");
 const env = require(path.join(ROOT, "cli", "load.js"));
 const engine = require(path.join(ROOT, "cli", "toolcrate.js"));
 
-// Tools legitimately without a CLI version. Wave 3 decides the image
-// tools; until then they are the only allowed entries.
-const GUI_ONLY = new Set(["image-convert", "image-resize", "image-rotate", "image-filter", "heic-to-jpg"]);
+// Tools legitimately without a CLI version. After Wave 3 (pure-JS raster
+// backend), every tool has one — this set must stay empty.
+const GUI_ONLY = new Set([]);
 
 const results = [];
 async function t(name, fn) {

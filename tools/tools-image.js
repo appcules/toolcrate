@@ -13,10 +13,46 @@
     return out;
   }
 
+  // ----- CLI cores/metadata for the image tools -----
+  // The pixel engines differ by platform (browser Canvas in the GUI, the
+  // pure-JS raster backend in the CLI), but the tools' decisions — output
+  // names, sizes, modes, quality defaults — are shared from here.
+  const stemOf = (name) => name.split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+  ToolCores["image-resize"] = {
+    targetSize(iw, ih, maxWidth) {
+      const scale = Math.min(1, (maxWidth || 1200) / iw);
+      return { w: Math.round(iw * scale), h: Math.round(ih * scale) };
+    },
+  };
+  ToolCores["image-filter"] = {
+    // Mirrors the GUI select's option values exactly (key → CSS filter).
+    modes: {
+      grayscale: "grayscale(100%)",
+      sepia: "sepia(90%)",
+      invert: "invert(100%)",
+      vivid: "contrast(140%) saturate(140%)",
+    },
+  };
+
   ToolRegistry.register({
     id: "image-convert", name: "Image Converter", category: "Images", icon: "🔁",
     description: "Convert an image between PNG, JPG and WebP.",
     keywords: "image convert png jpg webp format",
+    cli: {
+      inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
+      options: [
+        { name: "to", kind: "tool", type: "string", values: ["png", "jpg", "webp"], default: "png", help: "Format to convert to." },
+        { name: "quality", kind: "shared" },
+      ],
+      examples: ["toolcrate image-convert photo.jpg --to png", "toolcrate image-convert photo.png --to jpg --quality 85"],
+      smoke: { argv: ["{DATA}/photo2.jpg", "--to", "png"] },
+      run(ctx) {
+        const R = ctx.backends.raster;
+        const img = R.decodeImage(ctx.entries[0].bytes);
+        const bytes = R.encodeImage(img, ctx.opts.to === "jpg" ? "jpeg" : ctx.opts.to, ctx.opts.quality == null ? 92 : ctx.opts.quality);
+        return { artifacts: [{ name: stemOf(ctx.entries[0].name) + "." + ctx.opts.to, bytes }] };
+      },
+    },
     render(c, H) {
       let img = null, fname = "image";
       const sel = document.createElement("select");
@@ -43,6 +79,22 @@
     id: "image-resize", name: "Resize & Compress Image", category: "Images", icon: "📐",
     description: "Shrink an image to a max width and quality — great for emailing photos.",
     keywords: "image resize compress shrink smaller photo",
+    cli: {
+      inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
+      options: [
+        { name: "max-width", kind: "tool", type: "number", default: 1200, metavar: "<px>", help: "Maximum width in pixels (never upscales)." },
+        { name: "quality", kind: "shared", default: 82 },
+      ],
+      examples: ["toolcrate image-resize photo.jpg --max-width 800", "toolcrate image-resize photo.png --quality 70"],
+      smoke: { argv: ["{DATA}/photo1.png", "--max-width", "100"] },
+      run(ctx) {
+        const R = ctx.backends.raster;
+        const img = R.decodeImage(ctx.entries[0].bytes);
+        const { w, h } = ToolCores["image-resize"].targetSize(img.width, img.height, ctx.opts.maxWidth);
+        const bytes = R.encodeImage(R.resize(img, w, h), "jpeg", ctx.opts.quality);
+        return { artifacts: [{ name: stemOf(ctx.entries[0].name) + "-small.jpg", bytes }] };
+      },
+    },
     render(c, H) {
       let img = null, fname = "image";
       const width = document.createElement("input"); width.type = "number"; width.value = 1200; width.min = 16;
@@ -54,8 +106,7 @@
         H.row(H.button("Resize & Compress", () => {
           out.innerHTML = "";
           if (!img) return out.append(H.el("div", "error", "Choose an image first."));
-          const scale = Math.min(1, (+width.value || 1200) / img.naturalWidth);
-          const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+          const { w, h } = ToolCores["image-resize"].targetSize(img.naturalWidth, img.naturalHeight, +width.value || 1200);
           const cv = canvasFor(img, w, h);
           cv.getContext("2d").drawImage(img, 0, 0, w, h);
           out.append(showResult(c, H, cv, fname + "-small.jpg", "image/jpeg"));
@@ -70,6 +121,20 @@
     id: "image-rotate", name: "Rotate & Flip Image", category: "Images", icon: "🔃",
     description: "Rotate an image 90° either way, or flip it horizontally/vertically.",
     keywords: "image rotate flip mirror turn photo",
+    cli: {
+      inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
+      options: [
+        { name: "mode", kind: "shared", values: ["cw", "ccw", "fh", "fv"], required: true, help: "cw = 90° right, ccw = 90° left, fh = flip horizontal, fv = flip vertical." },
+      ],
+      examples: ["toolcrate image-rotate photo.jpg --mode cw", "toolcrate image-rotate photo.png --mode fh"],
+      smoke: { argv: ["{DATA}/photo2.jpg", "--mode", "cw"] },
+      run(ctx) {
+        const R = ctx.backends.raster;
+        const img = R.decodeImage(ctx.entries[0].bytes);
+        const bytes = R.encodeImage(R.transform(img, ctx.opts.mode), "png");
+        return { artifacts: [{ name: stemOf(ctx.entries[0].name) + "-edited.png", bytes }] };
+      },
+    },
     render(c, H) {
       let img = null, fname = "image";
       const out = H.resultArea();
@@ -193,6 +258,19 @@
     return null;
   }
 
+  // The orientation the pixels still need, given what the decoder did:
+  // if the decoder already applied a 90°/270° rotation (decoded size is
+  // the stored size swapped), don't rotate a second time.
+  function effectiveOrientation(exif, stored, iw, ih) {
+    let orientation = exif ? exif.orientation : 1;
+    if (stored && orientation >= 5 && orientation <= 8 && iw === stored.h && ih === stored.w && stored.w !== stored.h) orientation = 1;
+    return orientation;
+  }
+
+  // Everything about HEIC except the actual pixel decode/encode is pure
+  // and platform-free — expose it as the tool's core for the CLI.
+  ToolCores["heic-to-jpg"] = { isHeicBuffer, storedSize, extractExif, insertExifSegment, effectiveOrientation };
+
   // Insert the TIFF as a JPEG APP1 ("Exif\0\0" + TIFF) right after the SOI.
   function insertExifSegment(jpegBytes, tiffBytes) {
     const segLen = 2 + 6 + tiffBytes.length; // length field counts itself + payload
@@ -241,6 +319,20 @@
     id: "image-filter", name: "Image Filters", category: "Images", icon: "🎨",
     description: "Apply grayscale, sepia or invert to an image.",
     keywords: "image filter grayscale sepia invert black white photo",
+    cli: {
+      inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
+      options: [
+        { name: "mode", kind: "shared", values: ["grayscale", "sepia", "invert", "vivid"], default: "grayscale", help: "Which filter to apply (vivid = contrast + saturation, as in the app)." },
+      ],
+      examples: ["toolcrate image-filter photo.jpg --mode grayscale", "toolcrate image-filter photo.png --mode vivid"],
+      smoke: { argv: ["{DATA}/small.png", "--mode", "grayscale"] },
+      run(ctx) {
+        const R = ctx.backends.raster;
+        const img = R.decodeImage(ctx.entries[0].bytes);
+        const bytes = R.encodeImage(R.applyFilter(img, ToolCores["image-filter"].modes[ctx.opts.mode]), "png");
+        return { artifacts: [{ name: stemOf(ctx.entries[0].name) + "-filtered.png", bytes }] };
+      },
+    },
     render(c, H) {
       let img = null, fname = "image";
       const sel = document.createElement("select");
@@ -267,6 +359,37 @@
     id: "heic-to-jpg", name: "HEIC to JPG", category: "Images", icon: "📸",
     description: "Convert iPhone HEIC photos to JPG in bulk — right on your device.",
     keywords: "heic heif jpg jpeg convert iphone photo bulk",
+    cli: {
+      inputs: "batch", outputKind: "files", acceptExts: [".heic", ".heif"],
+      zipName: "heic-to-jpg.zip",
+      options: [
+        { name: "quality", kind: "shared", default: 92 },
+        { name: "keep-details", kind: "tool", type: "boolean", default: true, help: "Keep the photo's EXIF details (date taken, camera, place) in the JPG." },
+        { name: "zip", kind: "shared" },
+      ],
+      examples: ["toolcrate heic-to-jpg *.heic", "toolcrate heic-to-jpg IMG_1042.heic --quality 85 --no-keep-details", "toolcrate heic-to-jpg photos/ --zip"],
+      smoke: { argv: ["{DATA}/photo.heic"] },
+      async run(ctx) {
+        const R = ctx.backends.raster, core = ToolCores["heic-to-jpg"];
+        // The pure core functions expect a real ArrayBuffer (the GUI hands
+        // them File.arrayBuffer()); detach the entry's bytes from any
+        // Buffer pool before passing them over.
+        const e = ctx.entry;
+        const buf = e.bytes.buffer.slice(e.bytes.byteOffset, e.bytes.byteOffset + e.bytes.byteLength);
+        if (!core.isHeicBuffer(buf)) throw new Error("Not a HEIC/HEIF file.");
+        const exif = core.extractExif(buf);
+        const stored = core.storedSize(buf);
+        const decoded = await R.decodeHeic(buf);
+        const orientation = core.effectiveOrientation(exif, stored, decoded.width, decoded.height);
+        const oriented = R.applyOrientation(decoded, orientation);
+        let jpg = R.encodeImage(oriented, "jpeg", ctx.opts.quality);
+        if (ctx.opts.keepDetails && exif) {
+          const merged = core.insertExifSegment(new Uint8Array(jpg), exif.bytes);
+          if (merged !== jpg) jpg = Buffer.from(merged);
+        }
+        return { artifacts: [{ name: stemOf(e.name) + ".jpg", bytes: jpg }] };
+      },
+    },
     render(c, H) {
       let files = [];
       let running = false, cancelled = false;
@@ -314,10 +437,7 @@
         const bmp = await decodeHeic(file);
         try {
           const iw = bmp.width || bmp.naturalWidth, ih = bmp.height || bmp.naturalHeight;
-          let orientation = exif ? exif.orientation : 1;
-          // If the decoder already applied a 90°/270° rotation (decoded size
-          // is the stored size swapped), don't rotate a second time.
-          if (stored && orientation >= 5 && orientation <= 8 && iw === stored.h && ih === stored.w && stored.w !== stored.h) orientation = 1;
+          const orientation = effectiveOrientation(exif, stored, iw, ih);
           const cv = orientedCanvas(bmp, iw, ih, orientation);
           let blob = await new Promise((res) => cv.toBlob(res, "image/jpeg", q));
           cv.width = 0; cv.height = 0; // release the canvas promptly
