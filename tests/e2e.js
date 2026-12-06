@@ -80,9 +80,9 @@ async function waitDownload(namePart, timeout = 15000) {
 
   // ---------- shell ----------
   await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
-  await t("home renders all 29 tool cards", async () => {
+  await t("home renders all 30 tool cards", async () => {
     const n = await page.$$eval(".card", (els) => els.length);
-    assert(n === 29, "cards=" + n);
+    assert(n === 30, "cards=" + n);
   });
   await t("search filters cards", async () => {
     await page.type("#search", "merge");
@@ -561,6 +561,134 @@ async function waitDownload(namePart, timeout = 15000) {
     assert(body.includes("corrupt.heic"), "corrupt file not named in results");
     const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
     assert(links.some((x) => x.includes("photo.jpg")), "good file produced no download: " + links);
+  });
+
+  // ---------- Compress PDF (Issue #6) ----------
+  const { PDFArray: CmpPDFArray, PDFRawStream: CmpPDFRawStream, decodePDFRawStream: cmpDecodeRaw } = require("pdf-lib");
+  async function waitCompressDone() {
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .compress-progress");
+      return el && (el.textContent.startsWith("Done") || el.textContent.startsWith("Cancelled"));
+    }, { timeout: 90000 });
+  }
+  async function compressRows() { return page.$$eval("#toolBody .compress-row", (els) => els.map((e) => e.textContent)); }
+  async function setPreset(val) { await page.$eval('#toolBody .compress-preset[value="' + val + '"]', (e) => e.click()); }
+  // Text survival is checked the way the design specifies: decode the
+  // content streams and look for the sentence in the drawn text — pdf-lib
+  // writes strings as hex, so hex tokens are decoded before searching.
+  async function pdfTextSurvives(bytes, needle) {
+    const doc = await PDFDocument.load(bytes);
+    let text = "";
+    for (const pg of doc.getPages()) {
+      const contents = pg.node.Contents();
+      const streams = contents instanceof CmpPDFArray ? contents.asArray().map((r) => doc.context.lookup(r)) : [contents];
+      for (const st of streams) {
+        if (!(st instanceof CmpPDFRawStream)) continue;
+        const raw = Buffer.from(cmpDecodeRaw(st).decode()).toString("latin1");
+        text += raw;
+        for (const hx of raw.match(/<([0-9A-Fa-f\s]+)>/g) || []) text += Buffer.from(hx.slice(1, -1).replace(/\s/g, ""), "hex").toString("latin1");
+      }
+    }
+    return text.includes(needle);
+  }
+
+  await gotoTool("compress-pdf");
+  await t("Compress PDF: scan shrinks, page count preserved", async () => {
+    await upload([path.join(DATA, "scan.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const rows = await compressRows();
+    assert(rows.some((r) => r.includes("✓") && r.includes("scan.pdf")), "rows: " + rows);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("scan-compressed.pdf");
+    const out = fs.readFileSync(f);
+    const input = fs.readFileSync(path.join(DATA, "scan.pdf"));
+    const doc = await PDFDocument.load(out);
+    assert(doc.getPageCount() === 3, "pages=" + doc.getPageCount());
+    assert(out.length <= input.length * 0.6, "size " + out.length + " vs input " + input.length);
+  });
+
+  await t("Compress PDF: text survives Balanced; no-shrink returns the original bytes", async () => {
+    await upload([path.join(DATA, "text-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const rows = await compressRows();
+    assert(rows.some((r) => r.includes("no smaller; original kept")), "rows: " + rows);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("text-heavy.pdf");
+    const out = fs.readFileSync(f);
+    const input = fs.readFileSync(path.join(DATA, "text-heavy.pdf"));
+    assert(out.equals(input), "download is not the original bytes");
+    assert(await pdfTextSurvives(out, "quick brown fox"), "sentence missing from decoded content streams");
+  });
+
+  await t("Compress PDF: Smaller preset beats Balanced on a photo PDF", async () => {
+    await upload([path.join(DATA, "photo-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownload();
+    const fB = await waitDownload("photo-heavy-compressed.pdf");
+    const balancedSize = fs.statSync(fB).size;
+    await setPreset("smaller");
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownload();
+    const fS = await waitDownload("photo-heavy-compressed.pdf");
+    const smallerSize = fs.statSync(fS).size;
+    assert(smallerSize < balancedSize, "smaller=" + smallerSize + " balanced=" + balancedSize);
+    await setPreset("balanced");
+  });
+
+  await t("Compress PDF: corrupt file fails per-file, batch continues", async () => {
+    await upload([path.join(DATA, "corrupt.pdf"), path.join(DATA, "scan.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(body.includes("1 compressed") && body.includes("1 failed"), "summary: " + body.replace(/\s+/g, " ").slice(0, 300));
+    assert(body.includes("Couldn't read this file"), "friendly error missing: " + body.replace(/\s+/g, " ").slice(0, 300));
+    const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
+    assert(links.some((x) => x.includes("scan-compressed.pdf")), "scan produced no download: " + links);
+  });
+
+  await t("Compress PDF: bulk ZIP holds compressed files plus the kept original under its plain name", async () => {
+    await upload([path.join(DATA, "scan.pdf"), path.join(DATA, "photo-heavy.pdf"), path.join(DATA, "text-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownloadNamed("compress-pdf.zip");
+    const f = await waitDownload("compress-pdf.zip");
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    const names = Object.keys(zip.files).sort();
+    assert(JSON.stringify(names) === JSON.stringify(["photo-heavy-compressed.pdf", "scan-compressed.pdf", "text-heavy.pdf"]), "zip entries: " + names);
+    const keptBytes = await zip.file("text-heavy.pdf").async("nodebuffer");
+    assert(keptBytes.equals(fs.readFileSync(path.join(DATA, "text-heavy.pdf"))), "kept entry is not the original bytes");
+  });
+
+  await t("Compress PDF: Cancel mid-batch stops early, finished files stay downloadable", async () => {
+    const copies = [];
+    for (let i = 0; i < 6; i++) {
+      const p = path.join(DL, "cancel-" + i + ".pdf");
+      fs.copyFileSync(path.join(DATA, "scan.pdf"), p);
+      copies.push(p);
+    }
+    await upload(copies);
+    await clickBtn("Compress");
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#toolBody .compress-row")];
+      return rows.filter((r) => r.textContent.includes("✓")).length >= 1;
+    }, { timeout: 60000 });
+    await clickBtn("Cancel");
+    await waitCompressDone();
+    const summary = await page.$eval("#toolBody .compress-progress", (e) => e.textContent);
+    assert(summary.startsWith("Cancelled"), "summary: " + summary);
+    const m = summary.match(/(\d+) compressed/);
+    assert(m, "no compressed count in: " + summary);
+    const n = +m[1];
+    assert(n > 0 && n < 6, "compressed after cancel=" + n);
   });
 
   await browser.close();

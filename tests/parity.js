@@ -172,6 +172,44 @@ function pixelCompare(a, b) {
     const struct = await pdfStructure(fs.readFileSync(path.join(dir, "images.pdf")));
     assert(struct.length === 2 && struct[0].w === 800 && struct[1].w === 640, "pages: " + JSON.stringify(struct));
   });
+  await t("parity pdf: compress-pdf structure + image dims + shrink", async () => {
+    const dir = tmp();
+    const r = run(["compress-pdf", path.join(DATA, "scan.pdf")], { cwd: dir });
+    assert(r.status === 0, r.stderr);
+    const cliBytes = fs.readFileSync(path.join(dir, "scan-compressed.pdf"));
+    const scanBytes = new Uint8Array(fs.readFileSync(path.join(DATA, "scan.pdf")));
+    // In-process core with the same Node raster io the CLI descriptor builds.
+    const sized = (img, w, h) => (img.width === w && img.height === h ? img : R.resize(img, w, h));
+    const io = {
+      decodeImage: (b) => R.decodeImage(b),
+      imageFromPixels: async (rgba, w, h) => ({ data: Buffer.from(rgba), width: w, height: h, channels: 4 }),
+      imageSize: (img) => ({ width: img.width, height: img.height }),
+      async imagePixels(img, w, h) {
+        const rr = sized(img, w, h);
+        if (rr.channels === 4) return { data: rr.data, width: w, height: h };
+        const out = new Uint8Array(w * h * 4);
+        if (rr.channels === 3) for (let i = 0; i < w * h; i++) { out[i * 4] = rr.data[i * 3]; out[i * 4 + 1] = rr.data[i * 3 + 1]; out[i * 4 + 2] = rr.data[i * 3 + 2]; out[i * 4 + 3] = 255; }
+        else for (let i = 0; i < w * h; i++) { const g = rr.data[i]; out[i * 4] = g; out[i * 4 + 1] = g; out[i * 4 + 2] = g; out[i * 4 + 3] = 255; }
+        return { data: out, width: w, height: h };
+      },
+      encodeJpeg: async (img, w, h, q) => R.encodeImage(sized(img, w, h), "jpeg", q),
+    };
+    const coreRes = await cores["compress-pdf"](scanBytes, { ...cores["compress-pdf"].PRESETS.balanced }, io);
+    assert(deepEq(await pdfStructure(cliBytes), await pdfStructure(coreRes.bytes)), "structure mismatch");
+    const dims = async (bytes) => {
+      const doc = await PDFLib.PDFDocument.load(bytes);
+      const out = [];
+      for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+        if (obj instanceof PDFLib.PDFRawStream && String(obj.dict.get(PDFLib.PDFName.of("Subtype"))) === "/Image") {
+          const num = (v) => { const l = doc.context.lookup(v); return l && typeof l.asNumber === "function" ? l.asNumber() : l; };
+          out.push(num(obj.dict.get(PDFLib.PDFName.of("Width"))) + "x" + num(obj.dict.get(PDFLib.PDFName.of("Height"))));
+        }
+      }
+      return out.sort();
+    };
+    assert(deepEq(await dims(cliBytes), await dims(coreRes.bytes)), "image dims mismatch");
+    assert(cliBytes.length < scanBytes.length * 0.6 && coreRes.bytes.length < scanBytes.length * 0.6, "no real shrink: cli=" + cliBytes.length + " core=" + coreRes.bytes.length);
+  });
   await t("parity zip: zip-creator entries + bytes", async () => {
     const dir = tmp();
     assert(run(["zip-creator", path.join(DATA, "notes.txt"), path.join(DATA, "data.csv")], { cwd: dir }).status === 0);

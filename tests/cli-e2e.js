@@ -30,10 +30,10 @@ function runBin(args, { cwd } = {}) {
 }
 
 (async () => {
-  await t("--version prints the app version; --list names all 29 tools", async () => {
+  await t("--version prints the app version; --list names all 30 tools", async () => {
     assert(run(["--version"]).stdout.trim() === config.version);
     const list = run(["--list"]).stdout;
-    assert((list.match(/^  \S/gm) || []).length >= 29, "list too short");
+    assert((list.match(/^  \S/gm) || []).length >= 30, "list too short");
   });
 
   await t("text transform pipes stdin -> stdout byte-exactly, exit 0", async () => {
@@ -158,6 +158,54 @@ function runBin(args, { cwd } = {}) {
     assert(r.status === 0);
     const lines = r.stdout.trim().split("\n");
     assert(lines.length === 3 && lines.every((l) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(l)), "bad uuids: " + r.stdout);
+  });
+
+  await t("compress-pdf: single scan shrinks, pages preserved, --json data reports the savings", async () => {
+    const dir = tmp();
+    const r = run(["compress-pdf", path.join(DATA, "scan.pdf"), "--json"], { cwd: dir });
+    assert(r.status === 0, "exit " + r.status + ": " + r.stderr.slice(0, 200));
+    const env = JSON.parse(r.stdout);
+    assert(env.ok === true && env.results.length === 1 && env.results[0].status === "ok", "envelope: " + r.stdout.slice(0, 200));
+    const d = env.results[0].data;
+    const input = fs.statSync(path.join(DATA, "scan.pdf")).size;
+    assert(d.before === input && d.after < input * 0.6, "data: " + JSON.stringify(d));
+    const out = fs.readFileSync(path.join(dir, "scan-compressed.pdf"));
+    assert(out.length === d.after, "file size != reported after");
+    const { PDFDocument } = require("pdf-lib");
+    const doc = await PDFDocument.load(out);
+    assert(doc.getPageCount() === 3, "pages=" + doc.getPageCount());
+  });
+
+  await t("compress-pdf: batch with a corrupt file exits 1, success still written", async () => {
+    const dir = tmp();
+    const r = run(["compress-pdf", path.join(DATA, "scan.pdf"), path.join(DATA, "corrupt.pdf"), "--json"], { cwd: dir });
+    assert(r.status === 1, "exit " + r.status);
+    const env = JSON.parse(r.stdout);
+    assert(env.ok === false && env.results.length === 2, "envelope: " + r.stdout.slice(0, 200));
+    assert(env.results[0].status === "ok" && env.results[1].status === "failed", "statuses: " + JSON.stringify(env.results.map((x) => x.status)));
+    assert(env.results[1].error.includes("Couldn't read this file"), "error: " + env.results[1].error);
+    assert(fs.existsSync(path.join(dir, "scan-compressed.pdf")), "good file not written");
+    assert(!fs.existsSync(path.join(dir, "corrupt-compressed.pdf")), "corrupt file produced output");
+  });
+
+  await t("compress-pdf: --mode smaller beats balanced; bad --mode is a usage error", async () => {
+    const d1 = tmp(), d2 = tmp();
+    assert(run(["compress-pdf", path.join(DATA, "photo-heavy.pdf")], { cwd: d1 }).status === 0);
+    assert(run(["compress-pdf", path.join(DATA, "photo-heavy.pdf"), "--mode", "smaller"], { cwd: d2 }).status === 0);
+    const b = fs.statSync(path.join(d1, "photo-heavy-compressed.pdf")).size;
+    const s = fs.statSync(path.join(d2, "photo-heavy-compressed.pdf")).size;
+    assert(s < b, "smaller=" + s + " balanced=" + b);
+    assert(run(["compress-pdf", path.join(DATA, "photo-heavy.pdf"), "--mode", "huge"], { cwd: tmp() }).status === 2);
+  });
+
+  await t("compress-pdf: no-shrink file keeps its original name and bytes", async () => {
+    const dir = tmp();
+    const r = run(["compress-pdf", path.join(DATA, "text-heavy.pdf"), "--json"], { cwd: dir });
+    assert(r.status === 0, "exit " + r.status + ": " + r.stderr.slice(0, 200));
+    const env = JSON.parse(r.stdout);
+    assert(env.results[0].data.keptOriginal === true, "data: " + JSON.stringify(env.results[0].data));
+    const out = fs.readFileSync(path.join(dir, "text-heavy.pdf"));
+    assert(out.equals(fs.readFileSync(path.join(DATA, "text-heavy.pdf"))), "kept file bytes differ from the original");
   });
 
   const failed = results.filter((r) => r[0] === "FAIL");
