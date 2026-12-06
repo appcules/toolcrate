@@ -17,6 +17,7 @@ const version = /version:\s*"([^"]+)"/.exec(fs.readFileSync(path.join(ROOT, "con
 const FILES = [
   "config.js",
   "cli/toolcrate.js",
+  "cli/mcp.js",
   "cli/load.js",
   "cli/png.js",
   "cli/raster.js",

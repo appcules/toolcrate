@@ -61,6 +61,7 @@
     description: "Combine several PDFs into one, in the order you add them.",
     keywords: "pdf combine join merge",
     cli: {
+      mcp: true,
       inputs: "combine", outputKind: "files", acceptExts: [".pdf"],
       examples: ["toolcrate merge-pdf a.pdf b.pdf", "toolcrate merge-pdf *.pdf --out-dir combined"],
       smoke: { argv: ["{DATA}/doc-a.pdf", "{DATA}/doc-b.pdf"] },
@@ -93,6 +94,7 @@
     description: "Extract a page range into a new PDF, or split every page into its own file (ZIP).",
     keywords: "pdf split extract pages separate",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".pdf"],
       zipName: "split-pages.zip",
       options: [
@@ -145,6 +147,7 @@
     description: "Rotate every page of a PDF by 90°, 180° or 270°.",
     keywords: "pdf rotate turn pages",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".pdf"],
       options: [
         { name: "angle", kind: "tool", type: "number", values: [90, 180, 270], default: 90, help: "Rotation in degrees, clockwise." },
@@ -183,6 +186,7 @@
     description: "Turn a set of images (JPG/PNG) into one PDF, one image per page.",
     keywords: "images pictures jpg png to pdf convert",
     cli: {
+      mcp: true,
       inputs: "combine", outputKind: "files", acceptExts: [".jpg", ".jpeg", ".png"],
       examples: ["toolcrate images-to-pdf page1.png page2.jpg", "toolcrate images-to-pdf scans/ -o scans.pdf"],
       smoke: { argv: ["{DATA}/photo1.png", "{DATA}/photo2.jpg"] },
@@ -584,6 +588,7 @@
     description: "Make a PDF smaller on your device — text stays text, nothing is uploaded.",
     keywords: "pdf compress shrink smaller size reduce email scan",
     cli: {
+      mcp: true,
       inputs: "batch", outputKind: "files", acceptExts: [".pdf"],
       zipName: "compress-pdf.zip",
       options: [

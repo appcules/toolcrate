@@ -1,6 +1,10 @@
 # Design: ToolCrate MCP server — AI agents delegate, ToolCrate processes, files stay home
 
-Status: **Draft for Anand's approval — design only, nothing built.**
+Status: **Approved Dec 6, 2026 — all §9 recommendations accepted
+(Anand). Phases 0–1 built on `feature/mcp-server`: `toolcrate mcp`
+(stdio), all 30 tools eligible and declared, allowed-folders config,
+call log; tests/mcp.js 15/15, conformance 124/124, parity 36/36,
+CLI e2e 18/18.**
 Requested: Dec 6, 2026 (Anand): "built in toolcrate mcp server so
 that your ai agent can pass eligible requests for local processing."
 Filed as GitHub Issue #11 in parallel with this doc.

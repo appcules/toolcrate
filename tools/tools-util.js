@@ -40,6 +40,7 @@
     description: "Length, weight, temperature and data-size conversions.",
     keywords: "unit convert length weight temperature miles km pounds kg fahrenheit celsius gb mb",
     cli: {
+      mcp: true,
       inputs: "text", take: "args", args: [{ name: "value" }, { name: "from" }, { name: "to" }],
       options: [],
       examples: ["toolcrate unit-converter 1 mile kilometer"],
@@ -98,6 +99,7 @@
     description: "Bundle any files into a single ZIP archive.",
     keywords: "zip archive compress bundle files folder",
     cli: {
+      mcp: true,
       inputs: "combine", outputKind: "files",
       examples: ["toolcrate zip-creator report.pdf photo.jpg notes.txt", "toolcrate zip-creator docs/ -o docs.zip"],
       smoke: { argv: ["{DATA}/notes.txt", "{DATA}/data.csv"] },
@@ -145,6 +147,7 @@
     description: "Exact age from a date of birth — years, months, days, and total days lived.",
     keywords: "age calculator birthday dob years old",
     cli: {
+      mcp: true,
       inputs: "text", take: "args", args: [{ name: "dob" }],
       options: [
         { name: "today", kind: "tool", type: "string", help: "Override 'today' (YYYY-MM-DD) — for reproducible results" },
@@ -222,6 +225,7 @@
     description: "Body Mass Index from height and weight (metric or US units).",
     keywords: "bmi body mass index weight height health",
     cli: {
+      mcp: true,
       inputs: "text", take: "args", args: [{ name: "feet" }, { name: "inches" }, { name: "pounds" }],
       options: [],
       examples: ["toolcrate bmi-calculator 5 9 170"],
@@ -281,6 +285,7 @@
     description: "What is X% of Y? X is what % of Y? Percentage change between two numbers.",
     keywords: "percentage percent calculator change discount tip math",
     cli: {
+      mcp: true,
       inputs: "text", take: "args", args: [{ name: "x" }, { name: "y" }],
       options: [
         { name: "mode", kind: "shared", values: ["of", "what-percent", "change"], required: true, help: "Which operation to perform." },

@@ -39,6 +39,7 @@
     description: "Convert an image between PNG, JPG and WebP.",
     keywords: "image convert png jpg webp format",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
       options: [
         { name: "to", kind: "tool", type: "string", values: ["png", "jpg", "webp"], default: "png", help: "Format to convert to." },
@@ -80,6 +81,7 @@
     description: "Shrink an image to a max width and quality — great for emailing photos.",
     keywords: "image resize compress shrink smaller photo",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
       options: [
         { name: "max-width", kind: "tool", type: "number", default: 1200, metavar: "<px>", help: "Maximum width in pixels (never upscales)." },
@@ -122,6 +124,7 @@
     description: "Rotate an image 90° either way, or flip it horizontally/vertically.",
     keywords: "image rotate flip mirror turn photo",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
       options: [
         { name: "mode", kind: "shared", values: ["cw", "ccw", "fh", "fv"], required: true, help: "cw = 90° right, ccw = 90° left, fh = flip horizontal, fv = flip vertical." },
@@ -320,6 +323,7 @@
     description: "Apply grayscale, sepia or invert to an image.",
     keywords: "image filter grayscale sepia invert black white photo",
     cli: {
+      mcp: true,
       inputs: "single", outputKind: "files", acceptExts: [".png", ".jpg", ".jpeg", ".webp"],
       options: [
         { name: "mode", kind: "shared", values: ["grayscale", "sepia", "invert", "vivid"], default: "grayscale", help: "Which filter to apply (vivid = contrast + saturation, as in the app)." },
@@ -360,6 +364,7 @@
     description: "Convert iPhone HEIC photos to JPG in bulk — right on your device.",
     keywords: "heic heif jpg jpeg convert iphone photo bulk",
     cli: {
+      mcp: true,
       inputs: "batch", outputKind: "files", acceptExts: [".heic", ".heif"],
       zipName: "heic-to-jpg.zip",
       options: [

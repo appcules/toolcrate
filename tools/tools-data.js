@@ -7,6 +7,7 @@
       id: cfg.id, name: cfg.name, category: cfg.category || "Data", icon: cfg.icon,
       description: cfg.description, keywords: cfg.keywords,
       cli: {
+        mcp: true,
         inputs: "text",
         options: cfg.cliOptions || [],
         examples: cfg.examples,
@@ -150,6 +151,7 @@
     description: "SHA-1 / SHA-256 / SHA-384 / SHA-512 hashes of any text.",
     keywords: "hash sha256 sha512 checksum developer security",
     cli: {
+      mcp: true,
       inputs: "text",
       examples: ["toolcrate hash-generator notes.txt", "echo hello | toolcrate hash-generator"],
       smoke: { stdin: "hello" },
@@ -197,6 +199,7 @@
     description: "Compare two texts line by line — see what was added and removed.",
     keywords: "diff compare text difference changes developer",
     cli: {
+      mcp: true,
       inputs: "text", fileCount: 2,
       missingInput: "diff-checker needs two texts (two files, or one file plus stdin)",
       examples: ["toolcrate diff-checker old.txt new.txt", "toolcrate diff-checker old.txt - < new.txt"],

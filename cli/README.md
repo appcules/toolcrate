@@ -41,6 +41,36 @@ node cli/toolcrate.js --list  # anywhere, no launcher needed
 - `--json` prints one result envelope for every tool:
   `{ tool, version, ok, results: [{ input, status, outputs, error }] }`.
 
+## MCP server — let an AI agent use the tools locally
+
+`toolcrate mcp` starts a Model Context Protocol server on stdio that
+exposes ToolCrate's eligible tools to a local AI agent (Claude Code,
+Claude Desktop, any MCP client). The agent passes file paths; the
+processing happens here, on this machine — files are never uploaded
+anywhere. Off unless you configure it; there is no network listener.
+
+Point your MCP client at it:
+
+```json
+{
+  "mcpServers": {
+    "toolcrate": { "command": "/path/to/toolcrate", "args": ["mcp"] }
+  }
+}
+```
+
+Safety: the server only reads inputs and writes outputs inside your
+allowed folders — by default `~/Documents` and `~/Downloads`. To
+change them, create `~/.toolcrate/mcp.json`:
+
+```json
+{ "allowedRoots": ["/Users/you/Documents", "/Users/you/Work"] }
+```
+
+Outputs are never overwritten (the usual `-1` suffix rule applies),
+and every agent-initiated call is logged — review it any time with
+`toolcrate mcp --log`. Design: `docs/design-mcp-server.md`.
+
 ## Notes
 
 - HEIC decoding uses libheif (LGPL-3.0), shipped unmodified as its own

@@ -16,6 +16,7 @@
     description: "Count words, characters, sentences, paragraphs and reading time.",
     keywords: "word count characters sentences reading time writing",
     cli: {
+      mcp: true,
       inputs: "text",
       options: [],
       examples: ["toolcrate word-counter notes.txt", "echo 'Hello world. Another sentence here.' | toolcrate word-counter"],
@@ -59,6 +60,7 @@
     description: "UPPERCASE, lowercase, Title Case, camelCase, snake_case and more.",
     keywords: "case convert uppercase lowercase title camel snake kebab text",
     cli: {
+      mcp: true,
       inputs: "text",
       options: [
         { name: "mode", kind: "shared", values: ["uppercase", "lowercase", "title", "sentence", "camel", "snake", "kebab"], required: true, help: "Which case to convert to." },
@@ -96,6 +98,7 @@
     description: "Strong random passwords, generated locally with crypto-grade randomness.",
     keywords: "password generator random strong security",
     cli: {
+      mcp: true,
       inputs: "none",
       options: [
         { name: "length", kind: "tool", type: "number", default: 20, help: "Password length, 6–128." },
@@ -132,6 +135,7 @@
     description: "Generate random UUID v4 values, one or in bulk.",
     keywords: "uuid guid generator random developer id",
     cli: {
+      mcp: true,
       inputs: "none",
       options: [
         { name: "count", kind: "shared", default: 5 },
@@ -166,6 +170,7 @@
     description: "Convert Unix timestamps to dates, and dates back to timestamps.",
     keywords: "timestamp unix epoch date time convert developer",
     cli: {
+      mcp: true,
       inputs: "text",
       take: "args",
       args: [{ name: "timestamp" }],
@@ -223,6 +228,7 @@
     description: "Convert colors between HEX, RGB and HSL, with a live swatch.",
     keywords: "color hex rgb hsl convert picker design",
     cli: {
+      mcp: true,
       inputs: "text",
       take: "args",
       args: [{ name: "hex" }],
@@ -282,6 +288,7 @@
     description: "Make a QR code for any text or link, and download it as PNG.",
     keywords: "qr code generator link url",
     cli: {
+      mcp: true,
       inputs: "text", outputKind: "files",
       examples: ["toolcrate qr-generator page.txt -o qrcode.png", "echo https://appcules.com | toolcrate qr-generator"],
       smoke: { stdin: "https://appcules.com" },

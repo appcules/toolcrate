@@ -104,6 +104,9 @@ function validateEnvelope(out, toolId) {
         assert(h.stdout.includes(f), "help missing shared flag " + f);
       }
     });
+    await t(tool.id + ": MCP eligibility is declared (design-mcp-server §4)", async () => {
+      assert(tool.cli.mcp === true || tool.cli.mcp === false, "cli.mcp must be explicitly true or false, got " + tool.cli.mcp);
+    });
     await t(tool.id + ": unknown flag is a usage error (exit 2)", async () => {
       const r = runCli([tool.id, "--definitely-bogus"]);
       assert(r.status === 2, "exit " + r.status);

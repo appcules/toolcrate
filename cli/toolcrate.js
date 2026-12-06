@@ -375,7 +375,11 @@ async function runTool(tool, argv, env) {
     }
     for (const a of artifacts) entry.outputs.push(writer.write(a));
     if (res && res.text !== undefined) {
-      const written = opts.json ? null : writer.writeText(res.text);
+      // --json keeps stdout for the envelope, so text is not written
+      // there — but an explicit -o <file> is a deliberate destination
+      // and still receives the text (the MCP server relies on this).
+      const wantsTextFile = opts.output && opts.output !== "-";
+      const written = (opts.json && !wantsTextFile) ? null : writer.writeText(res.text);
       if (written) entry.outputs.push(written);
     }
     if (res && res.data !== undefined && entry.data === undefined) entry.data = res.data;
@@ -461,6 +465,11 @@ async function main() {
   try {
     if (!argv.length) { process.stdout.write(globalHelp(config)); return EXIT.OK; }
     const first = argv[0];
+    if (first === "mcp") {
+      const mcp = require("./mcp");
+      if (argv.includes("--log")) return mcp.showLog();
+      return mcp.startServer(env);
+    }
     if (first === "--version" || first === "-V") { process.stdout.write(config.version + "\n"); return EXIT.OK; }
     if (first === "--list") { process.stdout.write(listTools(registry, config)); return EXIT.OK; }
     if (first === "--help" || first === "-h") { process.stdout.write(globalHelp(config)); return EXIT.OK; }
@@ -480,8 +489,8 @@ async function main() {
   }
 }
 
+module.exports = { EXIT, UsageError, SHARED_FLAGS, CONCEPT_FLAGS, SHARED_NAMES, SYNONYMS, resolveSpec, parseArgs, toolHelp, listTools, runTool };
+
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });
 }
-
-module.exports = { EXIT, UsageError, SHARED_FLAGS, CONCEPT_FLAGS, SHARED_NAMES, SYNONYMS, resolveSpec, parseArgs, toolHelp, listTools, runTool };

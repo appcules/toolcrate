@@ -32,6 +32,7 @@ tool's command line shaped the same (design-cli.md §5):
 
 ```js
 cli: {
+  mcp: true,   // REQUIRED: is an AI agent allowed to run this tool via the MCP server (design-mcp-server.md §4)? true only if the tool is fully local and deterministic; a tool needing the network/account/cloud is false. The conformance suite rejects a missing declaration.
   inputs: "text" | "single" | "batch" | "combine" | "none",
   // text tools: take: "text" (read a file/stdin) or "args" (positional values)
   options: [
