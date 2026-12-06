@@ -155,16 +155,120 @@
   renderSidebar();
   route();
 
-  // ---------- auto-update (Tauri app only; silent no-op in a browser) ----
-  // Checks the latest GitHub Release once, shortly after start. If a newer
-  // signed build exists, ask, then download + install + offer a restart.
-  // Any failure (offline, no release yet) is ignored by design.
-  async function checkForUpdates() {
+  // ---------- updates ---------------------------------------------------
+  // One check, two modes. Auto (once, shortly after launch): prompt only
+  // when a newer signed build exists; failures stay silent so an offline
+  // launch is never nagged. Manual (footer "Check for updates" button):
+  // ALWAYS report the outcome — update available, up to date, or the check
+  // failed. In a plain browser there is no updater; the manual check says
+  // so next to the button instead of failing quietly.
+  //
+  // Android has no updater plugin (it is desktop-only), so its flow is
+  // different — and strictly manual: the app makes NO network request on
+  // launch or in the background, ever. Only when the user taps "Check for
+  // updates" does it fetch the same latest.json the desktop updater reads,
+  // compare versions, and — if newer — offer to open the release APK in the
+  // system browser. The browser downloads it; the user taps the file and
+  // the Android system installer does the rest. No silent installs.
+  const LATEST_JSON_URL = "https://github.com/appcules/toolcrate/releases/latest/download/latest.json";
+  const RELEASE_DOWNLOAD_BASE = "https://github.com/appcules/toolcrate/releases/latest/download/";
+  const UPDATE_FETCH_TIMEOUT_MS = 15000;
+  function showUpdateStatus(text) { $("updateStatus").textContent = text; }
+  // The Android System WebView user agent always contains "Android"; the
+  // desktop webviews (Windows/macOS/Linux) never do. Platform is checked
+  // BEFORE the updater API on purpose: the updater namespace's presence on
+  // Android is not a reliable signal, and touching it there could trigger
+  // a network call — the Android auto-check must stay offline.
+  function runningOnAndroid() { return /Android/i.test(navigator.userAgent || ""); }
+  function isNewerVersion(latest, current) {
+    const a = String(latest || "").split(".").map((n) => parseInt(n, 10) || 0);
+    const b = String(current || "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    }
+    return false;
+  }
+  async function checkForUpdatesAndroid(T, manual) {
+    if (!manual) return; // Android: no on-launch network check, ever.
+    let latest = null;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), UPDATE_FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetch(LATEST_JSON_URL, { signal: ctrl.signal });
+        if (!res.ok) throw new Error("latest.json HTTP " + res.status);
+        const data = await res.json();
+        latest = data && data.version;
+      } finally { clearTimeout(timer); }
+      if (!latest) throw new Error("latest.json carried no version");
+    } catch (e) {
+      console.warn("Update check failed:", e);
+      try {
+        await T.dialog.message(
+          "Couldn't check for updates. Check your internet connection and try again.",
+          { title: "Check for updates", kind: "error" }
+        );
+      } catch (e2) { /* the dialog itself is unavailable — nothing more to show */ }
+      return;
+    }
+    const current = cfg.version || "";
+    if (!isNewerVersion(latest, current)) {
+      await T.dialog.message(
+        "You're up to date — " + cfg.name + " " + current + " is the latest version.",
+        { title: "Check for updates", kind: "info" }
+      );
+      return;
+    }
+    const ok = await T.dialog.confirm(
+      cfg.name + " " + latest + " is available (you have " + current + "). Download it now?",
+      { title: "Update available", kind: "info" }
+    );
+    if (!ok) return;
+    // Hand off to the system browser: it downloads the APK, the user taps
+    // the downloaded file, and the Android installer takes over.
+    const apkUrl = RELEASE_DOWNLOAD_BASE + cfg.name + "_" + latest + "_android.apk";
+    try {
+      if (T.opener && T.opener.openUrl) await T.opener.openUrl(apkUrl);
+      else window.open(apkUrl, "_blank");
+      showUpdateStatus("Download started in your browser — open the downloaded APK file to install the update.");
+    } catch (e) {
+      console.warn("Opening the APK download failed:", e);
+      try {
+        await T.dialog.message(
+          "Couldn't open the download in your browser. You can get the update from the " + cfg.name + " page on GitHub instead.",
+          { title: "Update available", kind: "error" }
+        );
+      } catch (e2) { /* the dialog itself is unavailable — nothing more to show */ }
+    }
+  }
+  async function checkForUpdates(manual) {
     const T = window.__TAURI__;
-    if (!T || !T.updater || !T.dialog) return;
+    if (!T || !T.dialog) {
+      if (manual) {
+        showUpdateStatus("Updates are managed in the installed " + cfg.name +
+          " app — this browser copy can't check for updates.");
+      }
+      return;
+    }
+    if (runningOnAndroid()) return checkForUpdatesAndroid(T, manual);
+    if (!T.updater) {
+      if (manual) {
+        showUpdateStatus("Updates are managed in the installed " + cfg.name +
+          " app — this browser copy can't check for updates.");
+      }
+      return;
+    }
     try {
       const update = await T.updater.check();
-      if (!update) return;
+      if (!update) {
+        if (manual) {
+          await T.dialog.message(
+            "You're up to date — " + cfg.name + " " + (cfg.version || "") + " is the latest version.",
+            { title: "Check for updates", kind: "info" }
+          );
+        }
+        return;
+      }
       const ok = await T.dialog.confirm(
         cfg.name + " " + update.version + " is available (you have " + update.currentVersion + "). Download and install it now?",
         { title: "Update available", kind: "info" }
@@ -176,7 +280,18 @@
         { title: "Update ready", kind: "info" }
       );
       if (restart && T.process) await T.process.relaunch();
-    } catch (e) { /* stay silent */ }
+    } catch (e) {
+      console.warn("Update check failed:", e);
+      if (manual) {
+        try {
+          await T.dialog.message(
+            "Couldn't check for updates. Check your internet connection and try again.",
+            { title: "Check for updates", kind: "error" }
+          );
+        } catch (e2) { /* the dialog itself is unavailable — nothing more to show */ }
+      }
+    }
   }
-  setTimeout(checkForUpdates, 3000);
+  $("updateBtn").addEventListener("click", () => checkForUpdates(true));
+  setTimeout(() => checkForUpdates(false), 3000);
 })();

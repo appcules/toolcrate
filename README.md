@@ -57,9 +57,9 @@ npm run tauri ios build       # once Apple Developer enrollment is complete
 The Android project lives in `src-tauri/gen/android/` and the shared entry
 point is `src-tauri/src/lib.rs`.
 
-## What's inside (29 tools)
+## What's inside (30 tools)
 
-- **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF
+- **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF, Compress
 - **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters,
   HEIC to JPG (bulk, keeps EXIF photo details)
 - **Data** — JSON Formatter, JSON Minifier, CSV→JSON, JSON→CSV, Base64,

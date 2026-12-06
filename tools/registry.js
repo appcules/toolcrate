@@ -18,6 +18,13 @@
 //
 // Part 2 (planned): an AI tool-builder generates new tool modules against
 // this exact contract and drops them in tools/, no core changes needed.
+//
+// CLI (Issue #5): a tool may also carry a `cli` descriptor — declarative
+// metadata (inputs class, options, examples) from which the command-line
+// front-end generates its parser and help, plus a run() that drives the
+// tool's core. The computation itself lives in window.ToolCores[id],
+// shared verbatim between render() and the CLI: one core, two front-ends.
+window.ToolCores = window.ToolCores || {};
 window.ToolRegistry = {
   tools: [],
   _ids: new Set(),
@@ -30,3 +37,7 @@ window.ToolRegistry = {
   get(id) { return this.tools.find((t) => t.id === id); },
   categories() { return [...new Set(this.tools.map((t) => t.category))]; },
 };
+
+// Dual-export (the vendor/qrcode-generator.js pattern): under Node the CLI
+// loader picks the registry up from here; in the browser this is a no-op.
+if (typeof module !== "undefined" && module.exports) module.exports = window.ToolRegistry;

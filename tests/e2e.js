@@ -80,9 +80,9 @@ async function waitDownload(namePart, timeout = 15000) {
 
   // ---------- shell ----------
   await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
-  await t("home renders all 29 tool cards", async () => {
+  await t("home renders all 30 tool cards", async () => {
     const n = await page.$$eval(".card", (els) => els.length);
-    assert(n === 29, "cards=" + n);
+    assert(n === 30, "cards=" + n);
   });
   await t("search filters cards", async () => {
     await page.type("#search", "merge");
@@ -90,6 +90,173 @@ async function waitDownload(namePart, timeout = 15000) {
     const names = await page.$$eval(".card h3", (els) => els.map((e) => e.textContent));
     assert(names.some((x) => x.includes("Merge PDF")), "merge not in: " + names);
     await page.$eval("#search", (e) => { e.value = ""; e.dispatchEvent(new Event("input")); });
+  });
+
+  // ---------- update UX (v0.3.1) ----------
+  // The version must be visible and the manual check must always answer.
+  // Tauri-mode cases run on separate pages with a mocked window.__TAURI__
+  // injected before any app script; dialog calls are recorded with
+  // timestamps so the manual click (not the 3s auto-check, which shares
+  // the same prompt text when an update exists) is what gets asserted.
+  await t("Footer shows the app version and a Check for updates button", async () => {
+    const note = await page.$eval("#footerNote", (e) => e.textContent);
+    assert(note.includes("ToolCrate v0.3.1"), "footer: " + note);
+    const btn = await page.$eval("#updateBtn", (e) => e.textContent);
+    assert(btn.includes("Check for updates"), "button label: " + btn);
+  });
+  await t("Manual update check in a plain browser points at the installed app", async () => {
+    await page.click("#updateBtn");
+    await page.waitForFunction(() => document.querySelector("#updateStatus").textContent.length > 0);
+    const s = await page.$eval("#updateStatus", (e) => e.textContent);
+    assert(s.includes("installed") && s.includes("browser copy"), "status: " + s);
+  });
+
+  async function updatePage(scenario) {
+    const p = await browser.newPage();
+    p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
+    await p.evaluateOnNewDocument((sc) => {
+      const calls = { confirm: [], message: [], downloads: 0, checks: 0 };
+      window.__updateCalls = calls;
+      const fakeUpdate = {
+        version: "0.4.0",
+        currentVersion: "0.3.1",
+        downloadAndInstall: async () => { calls.downloads++; },
+      };
+      window.__TAURI__ = {
+        updater: {
+          check: async () => {
+            calls.checks++;
+            if (sc === "available") return fakeUpdate;
+            if (sc === "none") return null;
+            throw new Error("mock network failure");
+          },
+        },
+        dialog: {
+          confirm: async (msg) => { calls.confirm.push({ msg, at: Date.now() }); return false; },
+          message: async (msg) => { calls.message.push({ msg, at: Date.now() }); },
+        },
+        process: { relaunch: async () => {} },
+      };
+    }, scenario);
+    await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
+    return p;
+  }
+
+  await t("Manual check: update available → prompt names both versions", async () => {
+    const p = await updatePage("available");
+    try {
+      const clickedAt = Date.now();
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.confirm.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      const prompt = calls.confirm.find((c) => c.at >= clickedAt) || calls.confirm[0];
+      assert(prompt.msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + prompt.msg);
+      assert(prompt.msg.includes("Download and install it now?"), "prompt: " + prompt.msg);
+    } finally { await p.close(); }
+  });
+  await t("Manual check: no update → 'You're up to date' dialog", async () => {
+    const p = await updatePage("none");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.confirm.length === 0, "unexpected install prompt");
+    } finally { await p.close(); }
+  });
+  await t("Manual check: check() rejects → plain-language failure dialog", async () => {
+    const p = await updatePage("error");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__updateCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__updateCalls);
+      assert(calls.message[0].msg.includes("Couldn't check for updates"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("internet connection"), "message: " + calls.message[0].msg);
+      assert(!calls.message[0].msg.includes("mock network failure"), "raw error leaked: " + calls.message[0].msg);
+    } finally { await p.close(); }
+  });
+
+  // ---------- update check on Android (v0.3.1, Issue #2) ----------
+  // Android has no updater plugin: the manual check fetches latest.json
+  // itself, and the launch check must make NO network request at all.
+  // These pages run with an Android user agent, a mocked window.fetch,
+  // and a __TAURI__ with dialog + opener but deliberately NO updater.
+  async function androidUpdatePage(scenario) {
+    const p = await browser.newPage();
+    p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
+    await p.setUserAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
+    await p.evaluateOnNewDocument((sc) => {
+      const calls = { confirm: [], message: [], opened: [], fetches: 0, fetchUrls: [] };
+      window.__androidCalls = calls;
+      window.fetch = async (url) => {
+        calls.fetches++;
+        calls.fetchUrls.push(String(url));
+        if (sc === "error") throw new Error("mock offline");
+        const version = sc === "newer" ? "0.4.0" : "0.3.1";
+        return { ok: true, json: async () => ({ version, notes: "", pub_date: "", platforms: {} }) };
+      };
+      window.__TAURI__ = {
+        dialog: {
+          confirm: async (msg) => { calls.confirm.push({ msg, at: Date.now() }); return true; },
+          message: async (msg) => { calls.message.push({ msg, at: Date.now() }); },
+        },
+        opener: { openUrl: async (url) => { calls.opened.push(url); } },
+        process: { relaunch: async () => {} },
+      };
+    }, scenario);
+    await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
+    return p;
+  }
+
+  await t("Android manual check: newer release → prompt, then browser opens the exact APK URL", async () => {
+    const p = await androidUpdatePage("newer");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.opened.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.fetchUrls[0] === "https://github.com/appcules/toolcrate/releases/latest/download/latest.json", "fetch URL: " + calls.fetchUrls[0]);
+      assert(calls.confirm.length === 1, "confirm calls: " + calls.confirm.length);
+      assert(calls.confirm[0].msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + calls.confirm[0].msg);
+      assert(calls.confirm[0].msg.includes("Download it now?"), "prompt: " + calls.confirm[0].msg);
+      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/latest/download/ToolCrate_0.4.0_android.apk", "opened: " + calls.opened[0]);
+      const s = await p.$eval("#updateStatus", (e) => e.textContent);
+      assert(s.includes("Download started in your browser"), "status: " + s);
+    } finally { await p.close(); }
+  });
+  await t("Android manual check: same version → 'You're up to date', nothing opened", async () => {
+    const p = await androidUpdatePage("current");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.confirm.length === 0, "unexpected download prompt");
+      assert(calls.opened.length === 0, "unexpected browser open: " + calls.opened);
+    } finally { await p.close(); }
+  });
+  await t("Android manual check: fetch rejects → plain-language failure dialog", async () => {
+    const p = await androidUpdatePage("error");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() => window.__androidCalls.message.length > 0);
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.message[0].msg.includes("Couldn't check for updates"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes("internet connection"), "message: " + calls.message[0].msg);
+      assert(!calls.message[0].msg.includes("mock offline"), "raw error leaked: " + calls.message[0].msg);
+      assert(calls.opened.length === 0, "unexpected browser open: " + calls.opened);
+    } finally { await p.close(); }
+  });
+  await t("Android launch: the auto-check makes NO network request and shows nothing", async () => {
+    const p = await androidUpdatePage("newer");
+    try {
+      await new Promise((r) => setTimeout(r, 3800)); // the auto-check fires at 3s
+      const calls = await p.evaluate(() => window.__androidCalls);
+      assert(calls.fetches === 0, "auto-check fetched " + calls.fetches + " time(s): " + calls.fetchUrls);
+      assert(calls.confirm.length === 0 && calls.message.length === 0 && calls.opened.length === 0,
+        "auto-check produced UI: " + JSON.stringify(calls));
+    } finally { await p.close(); }
   });
 
   // ---------- data / text tools ----------
@@ -561,6 +728,134 @@ async function waitDownload(namePart, timeout = 15000) {
     assert(body.includes("corrupt.heic"), "corrupt file not named in results");
     const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
     assert(links.some((x) => x.includes("photo.jpg")), "good file produced no download: " + links);
+  });
+
+  // ---------- Compress PDF (Issue #6) ----------
+  const { PDFArray: CmpPDFArray, PDFRawStream: CmpPDFRawStream, decodePDFRawStream: cmpDecodeRaw } = require("pdf-lib");
+  async function waitCompressDone() {
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .compress-progress");
+      return el && (el.textContent.startsWith("Done") || el.textContent.startsWith("Cancelled"));
+    }, { timeout: 90000 });
+  }
+  async function compressRows() { return page.$$eval("#toolBody .compress-row", (els) => els.map((e) => e.textContent)); }
+  async function setPreset(val) { await page.$eval('#toolBody .compress-preset[value="' + val + '"]', (e) => e.click()); }
+  // Text survival is checked the way the design specifies: decode the
+  // content streams and look for the sentence in the drawn text — pdf-lib
+  // writes strings as hex, so hex tokens are decoded before searching.
+  async function pdfTextSurvives(bytes, needle) {
+    const doc = await PDFDocument.load(bytes);
+    let text = "";
+    for (const pg of doc.getPages()) {
+      const contents = pg.node.Contents();
+      const streams = contents instanceof CmpPDFArray ? contents.asArray().map((r) => doc.context.lookup(r)) : [contents];
+      for (const st of streams) {
+        if (!(st instanceof CmpPDFRawStream)) continue;
+        const raw = Buffer.from(cmpDecodeRaw(st).decode()).toString("latin1");
+        text += raw;
+        for (const hx of raw.match(/<([0-9A-Fa-f\s]+)>/g) || []) text += Buffer.from(hx.slice(1, -1).replace(/\s/g, ""), "hex").toString("latin1");
+      }
+    }
+    return text.includes(needle);
+  }
+
+  await gotoTool("compress-pdf");
+  await t("Compress PDF: scan shrinks, page count preserved", async () => {
+    await upload([path.join(DATA, "scan.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const rows = await compressRows();
+    assert(rows.some((r) => r.includes("✓") && r.includes("scan.pdf")), "rows: " + rows);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("scan-compressed.pdf");
+    const out = fs.readFileSync(f);
+    const input = fs.readFileSync(path.join(DATA, "scan.pdf"));
+    const doc = await PDFDocument.load(out);
+    assert(doc.getPageCount() === 3, "pages=" + doc.getPageCount());
+    assert(out.length <= input.length * 0.6, "size " + out.length + " vs input " + input.length);
+  });
+
+  await t("Compress PDF: text survives Balanced; no-shrink returns the original bytes", async () => {
+    await upload([path.join(DATA, "text-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const rows = await compressRows();
+    assert(rows.some((r) => r.includes("no smaller; original kept")), "rows: " + rows);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("text-heavy.pdf");
+    const out = fs.readFileSync(f);
+    const input = fs.readFileSync(path.join(DATA, "text-heavy.pdf"));
+    assert(out.equals(input), "download is not the original bytes");
+    assert(await pdfTextSurvives(out, "quick brown fox"), "sentence missing from decoded content streams");
+  });
+
+  await t("Compress PDF: Smaller preset beats Balanced on a photo PDF", async () => {
+    await upload([path.join(DATA, "photo-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownload();
+    const fB = await waitDownload("photo-heavy-compressed.pdf");
+    const balancedSize = fs.statSync(fB).size;
+    await setPreset("smaller");
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownload();
+    const fS = await waitDownload("photo-heavy-compressed.pdf");
+    const smallerSize = fs.statSync(fS).size;
+    assert(smallerSize < balancedSize, "smaller=" + smallerSize + " balanced=" + balancedSize);
+    await setPreset("balanced");
+  });
+
+  await t("Compress PDF: corrupt file fails per-file, batch continues", async () => {
+    await upload([path.join(DATA, "corrupt.pdf"), path.join(DATA, "scan.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(body.includes("1 compressed") && body.includes("1 failed"), "summary: " + body.replace(/\s+/g, " ").slice(0, 300));
+    assert(body.includes("Couldn't read this file"), "friendly error missing: " + body.replace(/\s+/g, " ").slice(0, 300));
+    const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
+    assert(links.some((x) => x.includes("scan-compressed.pdf")), "scan produced no download: " + links);
+  });
+
+  await t("Compress PDF: bulk ZIP holds compressed files plus the kept original under its plain name", async () => {
+    await upload([path.join(DATA, "scan.pdf"), path.join(DATA, "photo-heavy.pdf"), path.join(DATA, "text-heavy.pdf")]);
+    await clickBtn("Compress");
+    await waitCompressDone();
+    clearDownloads();
+    await clickDownloadNamed("compress-pdf.zip");
+    const f = await waitDownload("compress-pdf.zip");
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    const names = Object.keys(zip.files).sort();
+    assert(JSON.stringify(names) === JSON.stringify(["photo-heavy-compressed.pdf", "scan-compressed.pdf", "text-heavy.pdf"]), "zip entries: " + names);
+    const keptBytes = await zip.file("text-heavy.pdf").async("nodebuffer");
+    assert(keptBytes.equals(fs.readFileSync(path.join(DATA, "text-heavy.pdf"))), "kept entry is not the original bytes");
+  });
+
+  await t("Compress PDF: Cancel mid-batch stops early, finished files stay downloadable", async () => {
+    const copies = [];
+    for (let i = 0; i < 6; i++) {
+      const p = path.join(DL, "cancel-" + i + ".pdf");
+      fs.copyFileSync(path.join(DATA, "scan.pdf"), p);
+      copies.push(p);
+    }
+    await upload(copies);
+    await clickBtn("Compress");
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#toolBody .compress-row")];
+      return rows.filter((r) => r.textContent.includes("✓")).length >= 1;
+    }, { timeout: 60000 });
+    await clickBtn("Cancel");
+    await waitCompressDone();
+    const summary = await page.$eval("#toolBody .compress-progress", (e) => e.textContent);
+    assert(summary.startsWith("Cancelled"), "summary: " + summary);
+    const m = summary.match(/(\d+) compressed/);
+    assert(m, "no compressed count in: " + summary);
+    const n = +m[1];
+    assert(n > 0 && n < 6, "compressed after cancel=" + n);
   });
 
   await browser.close();

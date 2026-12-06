@@ -13,9 +13,54 @@ ToolRegistry.register({
   icon: "🧰",                    // one emoji glyph
   description: "One line, shown on the card.",
   keywords: "search words users might type",
-  render(container, H) { /* build UI into container */ }
+  render(container, H) { /* build UI into container */ },
+  cli: { /* see "The CLI twin" below */ }
 });
 ```
+
+## The CLI twin (Issue #5)
+
+Every tool is born with a command-line twin. The computation lives in
+**one core** — `ToolCores[id]`, a plain function in the same category
+file — and both `render()` and the CLI call it. Never write a second,
+CLI-only copy of a tool's logic.
+
+The `cli` descriptor is declarative; the CLI engine (`cli/toolcrate.js`)
+generates the argument parser and the `--help` text from it. Hand-written
+per-tool parsers or help are not allowed — that is what keeps every
+tool's command line shaped the same (design-cli.md §5):
+
+```js
+cli: {
+  mcp: true,   // REQUIRED: is an AI agent allowed to run this tool via the MCP server (design-mcp-server.md §4)? true only if the tool is fully local and deterministic; a tool needing the network/account/cloud is false. The conformance suite rejects a missing declaration.
+  inputs: "text" | "single" | "batch" | "combine" | "none",
+  // text tools: take: "text" (read a file/stdin) or "args" (positional values)
+  options: [
+    { name: "quality", kind: "shared" },              // a shared concept: one name, everywhere
+    { name: "angle", kind: "tool", type: "number", values: [90, 180, 270], default: 90, help: "…" },
+  ],
+  examples: ["toolcrate my-tool in.txt -o out.txt"],
+  smoke: { stdin: "…" },                              // minimal run the conformance suite executes
+  run(ctx) { /* call ToolCores[id]; return { text } | { data } | { values } | { artifacts } */ },
+}
+```
+
+Rules:
+
+- **Shared flags are not yours to redefine.** Every tool automatically
+  accepts `-o/--output`, `--out-dir`, `--force`, `--recursive`, `--json`,
+  `--quiet`, `--verbose`, `--help`. Shared *concepts* (`--quality`,
+  `--dpi`, `--mode`, `--encode`/`--decode`, `--count`, `--zip`) are
+  declared with `kind: "shared"` and mean the same thing in every tool.
+  A tool-specific flag covers a concept unique to that tool, and may
+  never be a synonym for a shared one (`--qty` is rejected by the
+  conformance lint).
+- **Cores are loadable under Node:** no `document`, no DOM, no network at
+  load time or inside the core. Browser-only engines (Canvas) stay in
+  `render()` or behind a backend the core receives.
+- `tests/conformance.js` mechanically checks every descriptor against
+  the contract; `tests/parity.js` proves CLI output matches the core
+  (which is what the GUI runs). A tool isn't done until both pass.
 
 ## Helpers (the `H` object)
 
