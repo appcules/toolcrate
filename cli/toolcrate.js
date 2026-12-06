@@ -357,11 +357,11 @@ async function runTool(tool, argv, env) {
     if (opts.verbose && e && e.stack) process.stderr.write(e.stack + "\n");
   };
 
-  async function deliver(entryName, res) {
+  async function deliver(entryName, res, doZip = true) {
     const entry = { input: entryName, status: "ok", outputs: [] };
     if (res && res.error) { entry.status = "failed"; entry.error = res.error; return entry; }
     let artifacts = (res && res.artifacts) || [];
-    if (opts.zip && tool.cli.zipName && artifacts.length) {
+    if (doZip && opts.zip && tool.cli.zipName && artifacts.length) {
       const zip = new JSZip();
       for (const a of artifacts) zip.file(a.name, a.bytes);
       const zipBytes = await zip.generateAsync({ type: "uint8array" });
@@ -377,7 +377,6 @@ async function runTool(tool, argv, env) {
     if (res && res.text !== undefined) {
       const written = opts.json ? null : writer.writeText(res.text);
       if (written) entry.outputs.push(written);
-      if (opts.json && !entry.outputs.length) entry.data = { ...(res.data || {}), text: res.text };
     }
     if (res && res.data !== undefined && entry.data === undefined) entry.data = res.data;
     if (res && res.values !== undefined) {
@@ -389,6 +388,9 @@ async function runTool(tool, argv, env) {
 
   const ctx = { tool, opts, entries, cores: env.cores, config, backends: env.backends };
   if (tool.cli.inputs === "batch") {
+    // A batch gets ONE zip for the whole run (the GUI's behavior), built
+    // after the per-input loop from every successful artifact.
+    const batchArtifacts = [];
     for (const entry of entries) {
       if (entry.missing) {
         results.push({ input: entry.name, status: "failed", outputs: [], error: "no such file" });
@@ -398,15 +400,26 @@ async function runTool(tool, argv, env) {
       try {
         const res = await tool.cli.run({ ...ctx, entry, entries: [entry] });
         if (res && res.usageError) throw new UsageError(res.usageError);
-        const out = await deliver(entry.name, res);
+        const out = await deliver(entry.name, res, false);
         results.push(out);
-        if (out.status === "ok") for (const o of out.outputs) say("ok " + entry.name + " -> " + o.file + " (" + o.bytes + " bytes)");
-        else failLine(entry.name, new Error(out.error));
+        if (out.status === "ok") {
+          for (const o of out.outputs) say("ok " + entry.name + " -> " + o.file + " (" + o.bytes + " bytes)");
+          batchArtifacts.push(...((res && res.artifacts) || []));
+        } else failLine(entry.name, new Error(out.error));
       } catch (e) {
         if (e instanceof UsageError) throw e;
         results.push({ input: entry.name, status: "failed", outputs: [], error: e.message });
         failLine(entry.name, e);
       }
+    }
+    if (opts.zip && tool.cli.zipName && batchArtifacts.length) {
+      const zip = new JSZip();
+      for (const a of batchArtifacts) zip.file(a.name, a.bytes);
+      const zipBytes = await zip.generateAsync({ type: "uint8array" });
+      const written = writer.write({ name: tool.cli.zipName, bytes: zipBytes });
+      const lastOk = [...results].reverse().find((r) => r.status === "ok");
+      if (lastOk) lastOk.outputs.push(written);
+      say("ok " + tool.cli.zipName + " -> " + written.file + " (" + written.bytes + " bytes)");
     }
   } else {
     const name = entries.length === 1 ? entries[0].name : entries.map((e) => e.name).join(", ");
@@ -428,11 +441,12 @@ async function runTool(tool, argv, env) {
 
   const okCount = results.filter((r) => r.status === "ok").length;
   const failCount = results.length - okCount;
+  if (results.length > 1 || failCount > 0) {
+    say(tool.id + ": " + okCount + " ok, " + failCount + " failed");
+  }
   if (opts.json) {
     const envelope = { tool: tool.id, version: config.version, ok: failCount === 0, results };
     process.stdout.write(JSON.stringify(envelope, null, 2) + "\n");
-  } else if (results.length > 1 || failCount > 0) {
-    say(tool.id + ": " + okCount + " ok, " + failCount + " failed");
   }
   if (failCount === 0) return EXIT.OK;
   return okCount > 0 ? EXIT.PARTIAL : EXIT.TOTAL;
