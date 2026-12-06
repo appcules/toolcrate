@@ -1,9 +1,18 @@
 // Data & developer tools — text transforms, fully client-side.
 (function () {
   function simpleTool(cfg) {
+    // The core is cfg.run itself — the GUI button and the CLI both call it.
+    ToolCores[cfg.id] = cfg.run;
     ToolRegistry.register({
       id: cfg.id, name: cfg.name, category: cfg.category || "Data", icon: cfg.icon,
       description: cfg.description, keywords: cfg.keywords,
+      cli: {
+        inputs: "text",
+        options: cfg.cliOptions || [],
+        examples: cfg.examples,
+        smoke: cfg.smoke,
+        run(ctx) { return { text: ToolCores[cfg.id](ctx.entries[0].text, ctx.opts) }; },
+      },
       render(c, H) {
         const io = H.textIO({ inputPlaceholder: cfg.inputPlaceholder || "Input…", outputPlaceholder: "Result…" });
         c.append(io.wrap, H.row(H.button(cfg.button || "Run", () => {
@@ -21,6 +30,8 @@
     keywords: "json format validate pretty minify developer",
     inputPlaceholder: 'Paste JSON, e.g. {"a":1}',
     button: "Format JSON",
+    examples: ["toolcrate json-formatter data.json", "cat data.json | toolcrate json-formatter"],
+    smoke: { stdin: '{"b":1,"a":[1,2]}' },
     run(v) { return JSON.stringify(JSON.parse(v), null, 2); },
   });
 
@@ -29,6 +40,8 @@
     description: "Collapse JSON to a single compact line.",
     keywords: "json minify compact developer",
     button: "Minify JSON",
+    examples: ["toolcrate json-minify data.json"],
+    smoke: { stdin: '{"a": 1, "b": [1, 2]}' },
     run(v) { return JSON.stringify(JSON.parse(v)); },
   });
 
@@ -38,6 +51,8 @@
     keywords: "csv json convert spreadsheet data",
     inputPlaceholder: "name,age\nAda,36\nAlan,41",
     button: "Convert to JSON",
+    examples: ["toolcrate csv-to-json data.csv -o data.json", "cat data.csv | toolcrate csv-to-json"],
+    smoke: { stdin: "name,age\nAda,36" },
     run(v) {
       const lines = v.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim() !== "");
       if (lines.length < 2) throw new Error("Need a header row plus at least one data row.");
@@ -64,6 +79,8 @@
     keywords: "json csv convert export spreadsheet data",
     inputPlaceholder: '[{"name":"Ada","age":36}]',
     button: "Convert to CSV",
+    examples: ["toolcrate json-to-csv data.json -o data.csv"],
+    smoke: { stdin: '[{"name":"Ada","age":36}]' },
     run(v) {
       const arr = JSON.parse(v);
       if (!Array.isArray(arr) || !arr.length) throw new Error("Input must be a non-empty JSON array.");
@@ -78,7 +95,18 @@
     description: "Encode text to Base64, or decode Base64 back to text (UTF-8 safe).",
     keywords: "base64 encode decode developer",
     button: "Encode ↓ / Decode ↑",
-    run(v) {
+    cliOptions: [
+      { name: "encode", kind: "shared" },
+      { name: "decode", kind: "shared" },
+    ],
+    examples: ["toolcrate base64 --encode notes.txt", "echo aGVsbG8= | toolcrate base64 --decode"],
+    smoke: { stdin: "hello" },
+    run(v, opts) {
+      if (opts && opts.encode) return btoa(unescape(encodeURIComponent(v)));
+      if (opts && opts.decode) {
+        try { return decodeURIComponent(escape(atob(v.trim()))); }
+        catch { throw new Error("Input is not valid Base64 — use --encode to encode instead."); }
+      }
       try { return decodeURIComponent(escape(atob(v.trim()))); }
       catch { return btoa(unescape(encodeURIComponent(v))); }
     },
@@ -89,7 +117,18 @@
     description: "Percent-encode text for URLs, or decode a percent-encoded string.",
     keywords: "url encode decode percent developer",
     button: "Encode ↓ / Decode ↑",
-    run(v) {
+    cliOptions: [
+      { name: "encode", kind: "shared" },
+      { name: "decode", kind: "shared" },
+    ],
+    examples: ["toolcrate url-codec --encode page.txt", "echo 'hello%20world' | toolcrate url-codec --decode"],
+    smoke: { stdin: "hello world" },
+    run(v, opts) {
+      if (opts && opts.encode) return encodeURIComponent(v);
+      if (opts && opts.decode) {
+        try { return decodeURIComponent(v.trim()); }
+        catch { throw new Error("Input is not valid percent-encoded text — use --encode to encode instead."); }
+      }
       const t = v.trim();
       try { const d = decodeURIComponent(t); if (encodeURIComponent(d) === t.replace(/\+/g, "%20")) return d; } catch {}
       return encodeURIComponent(v);
