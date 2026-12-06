@@ -53,7 +53,7 @@ feature's territory, a different tool if it ever ships.
 |---|---|---|---|---|
 | ⭐ Bird classifier trained on iNaturalist CC data (ONNX) | ~300 bird species, tanagers incl. | ~5–30 MB | CC-trained weights, commercially usable | **Recommended for v1** — legally clean, small, proven shape (MobileNet/EfficientNet heads run well in WASM) |
 | NABirds fine-tune (EfficientNet, 555 NA species, ~87% top-1) | Best NA bird accuracy | ~30–70 MB | **Non-commercial, no redistribution** (Cornell terms) | Never shipped by us — see §3.1. Reachable only via bring-your-own-model (§3.1a) or Cornell's written permission (§3.1b) |
-| SpeciesNet (Google) + MegaDetector | ~2,500 wildlife categories | Python/PyTorch stack | Apache-2.0 | Not webview-viable in v1; revisit if an ONNX port proves out (Phase 2 candidate for a broader wildlife pack) |
+| SpeciesNet (Google) + MegaDetector | ~2,500 wildlife categories | Python/PyTorch stack | Apache-2.0 | An ONNX port is feasible (Pyodide can't run PyTorch, but the weights convert) — blocked instead by the §3 gate (trained on Wildlife Insights partner data, not a documented CC0/CC-BY set) and by domain fit: a camera-trap model, shallow on fine-grained songbirds. Phase 2 candidate for a broader wildlife pack, where both questions can be revisited deliberately |
 | BirdNET (Cornell) | 6,500 bird species **by sound** | ~20–47 MB | Apache-2.0 | Different input (audio clips, not photos) — a possible later "sounds" mode, not this tool |
 
 Phase 0 is a bake-off, not a guess: take 2–3 candidate ONNX bird
