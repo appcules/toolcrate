@@ -1,6 +1,12 @@
 # Design: Markdown → PDF and PDF → Markdown — the two-way bridge
 
-Status: **Draft for Anand's approval — design only, nothing built.**
+Status: **Approved Dec 6, 2026 (Anand) — phases 1–2 built on
+`feature/markdown-pdf` per the §7 recommendations (pdf.js vendored,
+markdown-to-pdf first, standard fonts in v1, both under PDF).
+Tool count is now 32. Phase 3 (emphasis spans, table reconstruction,
+embedded Unicode font) remains future work. Known v1 extraction
+limits, by design: content indented after a list can be absorbed
+into the last list item, and table regions come out as plain lines.**
 Requested: Dec 6, 2026 (Anand): "file a feature request for markdown
 to pdf, and pdf to markdown capability" — and then: "give me design
 for this feature." Filed as GitHub Issue #12 in parallel with this doc.

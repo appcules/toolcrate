@@ -80,9 +80,9 @@ async function waitDownload(namePart, timeout = 15000) {
 
   // ---------- shell ----------
   await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
-  await t("home renders all 31 tool cards", async () => {
+  await t("home renders all 32 tool cards", async () => {
     const n = await page.$$eval(".card", (els) => els.length);
-    assert(n === 31, "cards=" + n);
+    assert(n === 32, "cards=" + n);
   });
   await t("search filters cards", async () => {
     await page.type("#search", "merge");
@@ -269,6 +269,23 @@ async function waitDownload(namePart, timeout = 15000) {
     const f = await waitDownload("document.pdf");
     const head = fs.readFileSync(f).subarray(0, 5).toString("latin1");
     assert(head === "%PDF-", "download is not a PDF: " + head);
+  });
+  await t("Markdown to PDF converts an uploaded .md file (keeps its name)", async () => {
+    await upload([path.join(DATA, "notes.md")]);
+    await clickBtn("Create PDF");
+    await clickDownload();
+    const f = await waitDownload("notes.pdf");
+    const head = fs.readFileSync(f).subarray(0, 5).toString("latin1");
+    assert(head === "%PDF-", "download is not a PDF: " + head);
+  });
+
+  await gotoTool("pdf-to-markdown");
+  await t("PDF to Markdown extracts fixture text in the GUI", async () => {
+    await upload([path.join(DATA, "doc-a.pdf")]);
+    await new Promise((r) => setTimeout(r, 1500));
+    const [inp] = await textareas();
+    const val = await inp.evaluate((e) => e.value);
+    assert(val.includes("doc-a page 1") && val.includes("doc-a page 3"), "extracted: " + val.slice(0, 120));
   });
 
   // ---------- data / text tools ----------

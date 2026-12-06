@@ -16,6 +16,31 @@ global.PDFLib = require(path.join(ROOT, "vendor", "pdf-lib.min.js"));
 global.JSZip = require(path.join(ROOT, "vendor", "jszip.min.js"));
 global.qrcode = require(path.join(ROOT, "vendor", "qrcode-generator.js"));
 global.marked = require(path.join(ROOT, "vendor", "marked.min.js"));
+// pdf.js is loaded LAZILY (first pdf-to-markdown call): it prints
+// rendering-polyfill warnings to stdout at require time, which would
+// corrupt the CLI's --json envelope and the MCP server's JSON-RPC
+// stream. The getter swallows exactly those known-harmless warnings
+// (ToolCrate never renders with pdf.js — it only extracts text).
+let _pdfjsLib = null;
+Object.defineProperty(global, "pdfjsLib", {
+  configurable: true,
+  get() {
+    if (_pdfjsLib) return _pdfjsLib;
+    const origLog = console.log, origWarn = console.warn;
+    const swallowPolyfill = (orig) => (...a) => {
+      if (String(a[0] || "").includes("Cannot polyfill")) return;
+      orig(...a);
+    };
+    console.log = swallowPolyfill(origLog);
+    console.warn = swallowPolyfill(origWarn);
+    try { _pdfjsLib = require(path.join(ROOT, "vendor", "pdf.min.js")); }
+    finally { console.log = origLog; console.warn = origWarn; }
+    if (_pdfjsLib && _pdfjsLib.GlobalWorkerOptions) {
+      _pdfjsLib.GlobalWorkerOptions.workerSrc = path.join(ROOT, "vendor", "pdf.worker.min.js");
+    }
+    return _pdfjsLib;
+  },
+});
 
 require(path.join(ROOT, "config.js"));
 require(path.join(ROOT, "tools", "registry.js"));

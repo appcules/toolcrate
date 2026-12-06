@@ -1058,12 +1058,192 @@
         H.dropzone({
           accept: ".md,.markdown,.txt,text/markdown,text/plain", multiple: false,
           label: "Drop a .md file here or click to choose",
-          onFiles: async (f) => { if (f && f[0]) { fileName = f[0].name; ta.value = await f[0].text(); } },
+          onFiles: async (file) => { if (file) { fileName = file.name; ta.value = await file.text(); } },
         }),
         ta,
         H.row(H.el("label", "", "Page: "), pageSel, H.el("label", "", " Margins: "), marginSel),
         H.row(btn),
         out
+      );
+    },
+  });
+
+  // ----- PDF → Markdown (Issue #12, docs/design-markdown-pdf.md §§3–4) ---
+  // pdf.js (vendored, Apache-2.0) extracts positioned text items; the
+  // reconstruction below rebuilds lines, paragraphs, headings and lists
+  // from layout. A PDF does not store reading structure, so this is a
+  // best-effort reconstruction — and a PDF with no text layer at all
+  // (a scan) is reported honestly instead of returning empty success:
+  // ToolCrate does not do OCR (design §3C).
+  ToolCores["pdf-to-markdown"] = async function (bytes) {
+    const lib = window.pdfjsLib;
+    if (!lib || !lib.getDocument) throw new Error("The PDF text engine failed to load.");
+    if (lib.GlobalWorkerOptions && !lib.GlobalWorkerOptions.workerSrc) {
+      lib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+    }
+    const doc = await lib.getDocument({ data: new Uint8Array(bytes), verbosity: 0 }).promise;
+
+    // ---- collect items, grouped into lines per page ----
+    const allLines = []; // {text, size, x0, gapBefore, page}
+    let itemCount = 0;
+    const sizeWeights = new Map(); // rounded size -> char count (finds the body size)
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      const items = [];
+      for (const it of tc.items) {
+        if (!it.str) continue;
+        const size = it.height || Math.hypot(it.transform[2], it.transform[3]) || 10;
+        items.push({ str: it.str, size, x: it.transform[4], y: it.transform[5], w: it.width || 0 });
+        itemCount++;
+        const key = Math.round(size * 2) / 2;
+        sizeWeights.set(key, (sizeWeights.get(key) || 0) + it.str.length);
+      }
+      items.sort((a, b) => (b.y - a.y) || (a.x - b.x));
+      const lines = [];
+      for (const it of items) {
+        const line = lines[lines.length - 1];
+        if (line && Math.abs(it.y - line.y) <= Math.max(2, it.size * 0.35)) line.items.push(it);
+        else lines.push({ y: it.y, items: [it] });
+      }
+      let prevY = null;
+      for (const line of lines) {
+        line.items.sort((a, b) => a.x - b.x);
+        let text = "";
+        line.items.forEach((it, i) => {
+          if (i > 0) {
+            const prev = line.items[i - 1];
+            const gap = it.x - (prev.x + prev.w);
+            if (gap > prev.size * 0.18 && !/\s$/.test(text) && !/^\s/.test(it.str) && !/^[,.!?;:%\)\]]/.test(it.str)) text += " ";
+          }
+          text += it.str;
+        });
+        allLines.push({
+          text: text.replace(/\s+/g, " ").replace(/ ([,.!?;:%]) /g, "$1 ").replace(/ ([,.!?;:%\)\]])/g, "$1").replace(/([\(\[]) /g, "$1").trim(),
+          size: Math.max(...line.items.map((i) => i.size)),
+          x0: Math.min(...line.items.map((i) => i.x)),
+          gapBefore: prevY === null ? Infinity : prevY - line.y,
+          page: p,
+        });
+        prevY = line.y;
+      }
+    }
+    const totalText = allLines.map((l) => l.text).join("");
+    if (!totalText.trim()) return { markdown: "", pages: doc.numPages, textItems: itemCount, empty: true };
+
+    // ---- body size, heading levels, typical line pitch ----
+    let bodySize = 10, best = -1;
+    for (const [size, w] of sizeWeights) if (w > best) { best = w; bodySize = size; }
+    const headingSizes = [...new Set(allLines.filter((l) => l.size >= bodySize * 1.25).map((l) => Math.round(l.size * 2) / 2))]
+      .sort((a, b) => b - a);
+    const headingLevel = (size) => {
+      const idx = headingSizes.indexOf(Math.round(size * 2) / 2);
+      return idx === -1 ? 0 : Math.min(4, idx + 1);
+    };
+    const gaps = allLines.filter((l) => isFinite(l.gapBefore) && l.gapBefore > 0).map((l) => l.gapBefore).sort((a, b) => a - b);
+    const pitch = gaps.length ? gaps[Math.floor(gaps.length / 2)] : bodySize * 1.4;
+    const paraGap = pitch * 1.55;
+    // the document's dominant left margin: a line that returns to it is a
+    // new block, not a wrapped list continuation (hanging indents sit
+    // visibly right of it)
+    const x0Weights = new Map();
+    for (const l of allLines) { const k = Math.round(l.x0 / 2) * 2; x0Weights.set(k, (x0Weights.get(k) || 0) + l.text.length); }
+    let marginX = 0, bestX = -1;
+    for (const [x, w] of x0Weights) if (w > bestX) { bestX = w; marginX = x; }
+
+    // ---- assemble blocks ----
+    const LIST_RE = /^([•\-*]|\d{1,3}[.)])\s+/;
+    const blocks = [];
+    let para = null; // current paragraph text
+    let list = null; // current list: array of item texts
+    const flushPara = () => { if (para) { blocks.push(para); para = null; } };
+    const flushList = () => { if (list) { blocks.push(list.map((t) => "- " + t).join("\n")); list = null; } };
+    const flushAll = () => { flushPara(); flushList(); };
+    let prevPage = 1;
+    for (const line of allLines) {
+      if (!line.text) continue;
+      if (line.page !== prevPage) { flushAll(); prevPage = line.page; }
+      const level = headingLevel(line.size);
+      if (level > 0 && line.text.length <= 120) {
+        flushAll();
+        blocks.push("#".repeat(level) + " " + line.text);
+        continue;
+      }
+      const m = line.text.match(LIST_RE);
+      if (m) {
+        flushPara();
+        if (!list) list = [];
+        list.push(line.text.slice(m[0].length));
+        continue;
+      }
+      const bigGap = isFinite(line.gapBefore) && line.gapBefore > paraGap;
+      if (list && !bigGap && line.x0 > marginX + 4) {
+        // wrapped continuation of the current list item (hanging indent)
+        list[list.length - 1] += " " + line.text;
+        continue;
+      }
+      flushList();
+      if (para && !bigGap) {
+        if (para.endsWith("-") && /^[a-z]/.test(line.text)) para = para.slice(0, -1) + line.text;
+        else para += " " + line.text;
+      } else {
+        flushPara();
+        para = line.text;
+      }
+    }
+    flushAll();
+    return { markdown: blocks.join("\n\n") + "\n", pages: doc.numPages, textItems: itemCount, empty: false };
+  };
+
+  ToolRegistry.register({
+    id: "pdf-to-markdown", name: "PDF to Markdown", category: "PDF", icon: "📃",
+    description: "Extract a PDF's text as Markdown — headings, paragraphs and lists rebuilt from the layout, on your device. Best-effort: a PDF doesn't store structure, and scanned PDFs have no text to extract.",
+    keywords: "pdf markdown md extract text convert notes",
+    cli: {
+      mcp: true,
+      inputs: "single", acceptExts: [".pdf"],
+      options: [],
+      examples: ["toolcrate pdf-to-markdown report.pdf", "toolcrate pdf-to-markdown report.pdf -o report.md"],
+      smoke: { argv: ["{DATA}/doc-a.pdf"] },
+      async run(ctx) {
+        const entry = ctx.entries[0];
+        const res = await ToolCores["pdf-to-markdown"](entry.bytes);
+        if (res.empty) return { error: "no extractable text in " + entry.name + " — this PDF looks like a scan (image-only), and ToolCrate does not do OCR" };
+        return { text: res.markdown, data: { pages: res.pages, textItems: res.textItems } };
+      },
+    },
+    render(c, H) {
+      let srcName = "document";
+      const out = H.resultArea();
+      const ta = document.createElement("textarea");
+      ta.placeholder = "The extracted Markdown will appear here…";
+      ta.style.minHeight = "200px";
+      ta.readOnly = true;
+      const dlRow = H.row();
+      c.append(
+        H.el("p", "note", "Best-effort reconstruction — a PDF doesn't store paragraphs, so ToolCrate rebuilds them from the layout. Scanned (image-only) PDFs have no text layer and can't be extracted."),
+        H.dropzone({
+          accept: ".pdf,application/pdf", multiple: false,
+          label: "Drop a PDF here or click to choose",
+          onFiles: async (file) => {
+            if (!file) return;
+            srcName = file.name;
+            out.innerHTML = ""; dlRow.innerHTML = ""; ta.value = "";
+            try {
+              const buf = new Uint8Array(await file.arrayBuffer());
+              const res = await ToolCores["pdf-to-markdown"](buf);
+              if (res.empty) {
+                out.append(H.el("span", "error", "✗ No extractable text — this PDF looks like a scan (image-only), and ToolCrate does not do OCR."));
+                return;
+              }
+              ta.value = res.markdown;
+              const blob = new Blob([res.markdown], { type: "text/markdown" });
+              dlRow.append(H.download(blob, srcName.replace(/\.pdf$/i, "") + ".md"));
+              out.append(H.el("span", "", "✓ Extracted from " + res.pages + " page" + (res.pages === 1 ? "" : "s") + " — edit freely, then save the .md."));
+            } catch (e) { out.append(H.el("span", "error", "✗ " + e.message)); }
+          },
+        }),
+        ta, dlRow, out
       );
     },
   });

@@ -33,6 +33,9 @@ const FILES = [
   "vendor/qrcode-generator.js",
   "vendor/marked.min.js",
   "vendor/LICENSE-marked.txt",
+  "vendor/pdf.min.js",
+  "vendor/pdf.worker.min.js",
+  "vendor/LICENSE-pdfjs.txt",
   "vendor/NOTICE-cli-codecs.md",
   "vendor/LICENSE-libheif.txt",
 ];
