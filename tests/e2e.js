@@ -464,6 +464,94 @@ async function waitDownload(namePart, timeout = 15000) {
   });
 
   await gotoTool("heic-to-jpg");
+  await t("HEIC→JPG: bulk batch of 25 distinct files converts all, ZIP holds 25 correct JPGs", async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(DATA, "bulk", "manifest.json"), "utf8"));
+    assert(manifest.length === 25, "manifest entries=" + manifest.length);
+    await upload(manifest.map((m) => path.join(DATA, "bulk", m.file)));
+    // Set Keep-details explicitly ON: gotoTool to the same tool id does not
+    // re-render (same-hash navigation), so this test can inherit the tool
+    // instance — and its unchecked box — from the Keep-details OFF test.
+    await page.$eval("#toolBody .heic-keep", (e) => { e.checked = true; });
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    const summary = await page.$eval("#toolBody .heic-progress", (e) => e.textContent);
+    assert(summary.includes("25 converted"), "summary: " + summary);
+    assert(!summary.includes("failed"), "summary reports failures: " + summary);
+    const rows = await page.$$eval("#toolBody .heic-row", (els) => els.map((e) => e.textContent));
+    assert(rows.length === 25, "rows=" + rows.length);
+    assert(rows.every((r) => r.includes("✓")), "not all rows done: " + rows.filter((r) => !r.includes("✓")).join(" | "));
+    clearDownloads();
+    await clickDownloadNamed(".zip");
+    const f = await waitDownload("heic-to-jpg.zip", 30000);
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    const names = Object.keys(zip.files).filter((x) => x.endsWith(".jpg")).sort();
+    const expectedNames = manifest.map((m) => m.file.replace(/\.heic$/, ".jpg")).sort();
+    assert(names.length === 25, "zip jpgs=" + names.length + ": " + names.join(","));
+    assert(JSON.stringify(names) === JSON.stringify(expectedNames), "zip names mismatch: " + names.join(","));
+    const spot = ["bulk-01", "bulk-05", "bulk-13", "bulk-16", "bulk-21", "bulk-25"];
+    for (const name of names) {
+      const buf = await zip.file(name).async("nodebuffer");
+      assert(buf[0] === 0xff && buf[1] === 0xd8, name + " is not a JPEG");
+      const base = name.replace(/\.jpg$/, "");
+      if (spot.includes(base)) {
+        const m = manifest.find((x) => x.file === base + ".heic");
+        const meta = await sharp(buf).metadata();
+        assert(meta.width === m.expected[0] && meta.height === m.expected[1],
+          name + " dims=" + meta.width + "x" + meta.height + " expected " + m.expected.join("x"));
+      }
+      if (name === "bulk-02.jpg") { // EXIF spot check, Keep-details ON (set explicitly below)
+        const m2 = manifest.find((x) => x.file === "bulk-02.heic");
+        assert(hasExifSegment(buf), "bulk-02.jpg lost its EXIF segment");
+        assert(buf.includes(Buffer.from(m2.dto, "ascii")), "bulk-02.jpg EXIF lacks DateTimeOriginal " + m2.dto);
+      }
+      if (name === "bulk-13.jpg") {
+        // Orientation=3: stored gradient runs red (200,30,30) on the LEFT to
+        // blue (30,30,200) on the RIGHT; a correct 180-degree output flips
+        // it — blue-dominant LEFT, red-dominant RIGHT. Dimensions alone
+        // cannot catch a missed/double 180 rotation, so check the pixels.
+        const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+        const px = (x, y) => { const o = (y * info.width + x) * info.channels; return [data[o], data[o + 1], data[o + 2]]; };
+        const midY = Math.floor(info.height / 2);
+        const left = px(5, midY), right = px(info.width - 6, midY);
+        assert(left[2] > 150 && left[0] < 110, "bulk-13 left px=" + left.join(",") + " (expected blue-dominant)");
+        assert(right[0] > 150 && right[2] < 110, "bulk-13 right px=" + right.join(",") + " (expected red-dominant)");
+      }
+    }
+  });
+
+  await gotoTool("heic-to-jpg");
+  await t("HEIC→JPG: Cancel mid-batch stops early, finished files stay downloadable", async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.join(DATA, "bulk", "manifest.json"), "utf8"));
+    await upload(manifest.map((m) => path.join(DATA, "bulk", m.file)));
+    await clickBtn("Convert all");
+    // Wait until at least 2 files are done, then cancel while the batch is
+    // still running — 25 sequential WASM decodes take seconds, so this
+    // lands mid-batch with a wide margin.
+    await page.waitForFunction(() => {
+      const rows = [...document.querySelectorAll("#toolBody .heic-row")];
+      return rows.filter((r) => r.textContent.includes("✓")).length >= 2;
+    }, { timeout: 60000 });
+    await clickBtn("Cancel");
+    await waitBatchDone();
+    const summary = await page.$eval("#toolBody .heic-progress", (e) => e.textContent);
+    assert(summary.startsWith("Cancelled"), "summary: " + summary);
+    const m = summary.match(/(\d+) converted/);
+    assert(m, "no converted count in: " + summary);
+    const n = +m[1];
+    assert(n > 0 && n < 25, "converted after cancel=" + n);
+    const rows = await page.$$eval("#toolBody .heic-row", (els) => els.map((e) => e.textContent));
+    const okRows = rows.filter((r) => r.includes("✓"));
+    assert(okRows.length === n, "done rows=" + okRows.length + " vs summary " + n);
+    const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
+    assert(links.length >= n, "download links=" + links.length + " for " + n + " converted files");
+    const convertDisabled = await page.$$eval("#toolBody .btn", (els) => {
+      const b = els.find((e) => e.textContent.includes("Convert all"));
+      return b ? b.disabled : null;
+    });
+    assert(convertDisabled === false, "Convert button not re-enabled after cancel (idle state)");
+  });
+
+  await gotoTool("heic-to-jpg");
   await t("HEIC→JPG: corrupt file errors per-file and does not abort the batch", async () => {
     await upload([path.join(DATA, "corrupt.heic"), path.join(DATA, "photo.heic")]);
     await clickBtn("Convert all");

@@ -1,0 +1,327 @@
+[
+ {
+  "file": "bulk-01.heic",
+  "stored": [
+   160,
+   120
+  ],
+  "orientation": 1,
+  "dto": "2024:03:01 10:01:00",
+  "expected": [
+   160,
+   120
+  ]
+ },
+ {
+  "file": "bulk-02.heic",
+  "stored": [
+   200,
+   150
+  ],
+  "orientation": 1,
+  "dto": "2024:03:02 10:02:00",
+  "expected": [
+   200,
+   150
+  ]
+ },
+ {
+  "file": "bulk-03.heic",
+  "stored": [
+   240,
+   180
+  ],
+  "orientation": 1,
+  "dto": "2024:03:03 10:03:00",
+  "expected": [
+   240,
+   180
+  ]
+ },
+ {
+  "file": "bulk-04.heic",
+  "stored": [
+   120,
+   200
+  ],
+  "orientation": 1,
+  "dto": "2024:03:04 10:04:00",
+  "expected": [
+   120,
+   200
+  ]
+ },
+ {
+  "file": "bulk-05.heic",
+  "stored": [
+   320,
+   240
+  ],
+  "orientation": 6,
+  "dto": "2024:03:05 10:05:00",
+  "expected": [
+   240,
+   320
+  ]
+ },
+ {
+  "file": "bulk-06.heic",
+  "stored": [
+   400,
+   300
+  ],
+  "orientation": 1,
+  "dto": "2024:03:06 10:06:00",
+  "expected": [
+   400,
+   300
+  ]
+ },
+ {
+  "file": "bulk-07.heic",
+  "stored": [
+   150,
+   150
+  ],
+  "orientation": 0,
+  "dto": null,
+  "expected": [
+   150,
+   150
+  ]
+ },
+ {
+  "file": "bulk-08.heic",
+  "stored": [
+   640,
+   480
+  ],
+  "orientation": 1,
+  "dto": "2024:03:08 10:08:00",
+  "expected": [
+   640,
+   480
+  ]
+ },
+ {
+  "file": "bulk-09.heic",
+  "stored": [
+   800,
+   600
+  ],
+  "orientation": 1,
+  "dto": "2024:03:09 10:09:00",
+  "expected": [
+   800,
+   600
+  ]
+ },
+ {
+  "file": "bulk-10.heic",
+  "stored": [
+   480,
+   640
+  ],
+  "orientation": 1,
+  "dto": "2024:03:10 10:10:00",
+  "expected": [
+   480,
+   640
+  ]
+ },
+ {
+  "file": "bulk-11.heic",
+  "stored": [
+   176,
+   144
+  ],
+  "orientation": 1,
+  "dto": "2024:03:11 10:11:00",
+  "expected": [
+   176,
+   144
+  ]
+ },
+ {
+  "file": "bulk-12.heic",
+  "stored": [
+   352,
+   288
+  ],
+  "orientation": 1,
+  "dto": "2024:03:12 10:12:00",
+  "expected": [
+   352,
+   288
+  ]
+ },
+ {
+  "file": "bulk-13.heic",
+  "stored": [
+   400,
+   300
+  ],
+  "orientation": 3,
+  "dto": "2024:03:13 10:13:00",
+  "expected": [
+   400,
+   300
+  ]
+ },
+ {
+  "file": "bulk-14.heic",
+  "stored": [
+   220,
+   165
+  ],
+  "orientation": 1,
+  "dto": "2024:03:14 10:14:00",
+  "expected": [
+   220,
+   165
+  ]
+ },
+ {
+  "file": "bulk-15.heic",
+  "stored": [
+   500,
+   375
+  ],
+  "orientation": 1,
+  "dto": "2024:03:15 10:15:00",
+  "expected": [
+   500,
+   375
+  ]
+ },
+ {
+  "file": "bulk-16.heic",
+  "stored": [
+   1024,
+   768
+  ],
+  "orientation": 1,
+  "dto": "2024:03:16 10:16:00",
+  "expected": [
+   1024,
+   768
+  ]
+ },
+ {
+  "file": "bulk-17.heic",
+  "stored": [
+   300,
+   300
+  ],
+  "orientation": 1,
+  "dto": "2024:03:17 10:17:00",
+  "expected": [
+   300,
+   300
+  ]
+ },
+ {
+  "file": "bulk-18.heic",
+  "stored": [
+   260,
+   195
+  ],
+  "orientation": 0,
+  "dto": null,
+  "expected": [
+   260,
+   195
+  ]
+ },
+ {
+  "file": "bulk-19.heic",
+  "stored": [
+   560,
+   420
+  ],
+  "orientation": 1,
+  "dto": "2024:03:19 10:19:00",
+  "expected": [
+   560,
+   420
+  ]
+ },
+ {
+  "file": "bulk-20.heic",
+  "stored": [
+   144,
+   176
+  ],
+  "orientation": 1,
+  "dto": "2024:03:20 10:20:00",
+  "expected": [
+   144,
+   176
+  ]
+ },
+ {
+  "file": "bulk-21.heic",
+  "stored": [
+   240,
+   180
+  ],
+  "orientation": 8,
+  "dto": "2024:03:21 10:21:00",
+  "expected": [
+   180,
+   240
+  ]
+ },
+ {
+  "file": "bulk-22.heic",
+  "stored": [
+   720,
+   540
+  ],
+  "orientation": 1,
+  "dto": "2024:03:22 10:22:00",
+  "expected": [
+   720,
+   540
+  ]
+ },
+ {
+  "file": "bulk-23.heic",
+  "stored": [
+   336,
+   252
+  ],
+  "orientation": 1,
+  "dto": "2024:03:23 10:23:00",
+  "expected": [
+   336,
+   252
+  ]
+ },
+ {
+  "file": "bulk-24.heic",
+  "stored": [
+   192,
+   144
+  ],
+  "orientation": 0,
+  "dto": null,
+  "expected": [
+   192,
+   144
+  ]
+ },
+ {
+  "file": "bulk-25.heic",
+  "stored": [
+   880,
+   660
+  ],
+  "orientation": 1,
+  "dto": "2024:03:25 10:25:00",
+  "expected": [
+   880,
+   660
+  ]
+ }
+]
