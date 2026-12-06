@@ -61,6 +61,27 @@ plus non-bird negatives), and pick on measured top-5 accuracy,
 size, license, and Android-webview speed. No model ships on a
 datasheet claim.
 
+**License-provenance gate (hard, checked Dec 6, 2026):** a
+candidate is eliminated — regardless of accuracy — unless its
+training set's license provenance is documented in writing (model
+card, training manifest, or the publisher's own statement) as
+**CC0 / CC BY photos only**. This gate exists because iNaturalist's
+default photo license is CC BY-NC: a model merely described as
+"trained on iNaturalist" was most likely trained largely on
+non-commercial photos, and shipping it would recreate the NABirds
+exposure under a friendlier name. There are no direct financial
+costs either way — CC licenses are royalty-free and pack hosting
+is free — the risk is a takedown/claim, and this gate is the whole
+defense. CC BY material also obliges an attribution file in the
+app (a credits screen; no cost). If no candidate passes the gate,
+the fallback is to train our own classifier on a license-filtered
+set — iNaturalist open data carries per-photo license metadata, so
+filtering to CC0/CC BY is mechanical; the cost is curation time
+and a few dollars of compute, not license fees. Naming care: the
+tool may describe a model as "trained on iNaturalist community
+photos" but must not brand itself with iNaturalist's name
+(trademark).
+
 ### 3.1 Why "make it open source" does not unlock NABirds
 
 Checked Dec 6, 2026. Open source and non-commercial are independent
@@ -117,7 +138,9 @@ the web build fetches from the same pinned URL.
 
 ## 6. Phasing
 
-- **Phase 0** — model bake-off + license verification (no user code).
+- **Phase 0** — model bake-off behind the license-provenance gate
+  (§3): provenance documented in writing, or the model is out
+  (no user code).
 - **Phase 1** — the tool: pack download + integrity check,
   bring-your-own-model loading, folder scan with progress/cancel,
   tag cache, filter UI, export matches. In parallel (non-code):
