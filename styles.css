@@ -61,3 +61,8 @@ table.kv { border-collapse: collapse; font-size: 15px; }
 table.kv td { padding: 5px 14px 5px 0; }
 table.kv td:first-child { color: var(--muted); }
 @media (max-width: 720px) { .sidebar { display: none; } .main { padding: 18px; } }
+.compress-row { font-size: 14px; margin: 6px 0; }
+.compress-list { margin-top: 6px; }
+.compress-zip { margin-top: 10px; }
+.compress-presets label { margin-right: 14px; color: var(--text); font-size: 14px; }
+.compress-presets input { margin-right: 5px; }
