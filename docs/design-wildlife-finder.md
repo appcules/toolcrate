@@ -50,7 +50,7 @@ feature's territory, a different tool if it ever ships.
 | Option | Coverage | Size | License | Verdict |
 |---|---|---|---|---|
 | ⭐ Bird classifier trained on iNaturalist CC data (ONNX) | ~300 bird species, tanagers incl. | ~5–30 MB | CC-trained weights, commercially usable | **Recommended for v1** — legally clean, small, proven shape (MobileNet/EfficientNet heads run well in WASM) |
-| NABirds fine-tune (EfficientNet, 555 NA species, ~87% top-1) | Best NA bird accuracy | ~30–70 MB | **Non-commercial** (NABirds terms) | Rejected unless the license question is resolved — ToolCrate is an Appcules product |
+| NABirds fine-tune (EfficientNet, 555 NA species, ~87% top-1) | Best NA bird accuracy | ~30–70 MB | **Non-commercial, no redistribution** (Cornell terms) | Never shipped by us — see §3.1. Reachable only via bring-your-own-model (§3.1a) or Cornell's written permission (§3.1b) |
 | SpeciesNet (Google) + MegaDetector | ~2,500 wildlife categories | Python/PyTorch stack | Apache-2.0 | Not webview-viable in v1; revisit if an ONNX port proves out (Phase 2 candidate for a broader wildlife pack) |
 | BirdNET (Cornell) | 6,500 bird species **by sound** | ~20–47 MB | Apache-2.0 | Different input (audio clips, not photos) — a possible later "sounds" mode, not this tool |
 
@@ -60,6 +60,34 @@ classic confusables — orioles, cardinals, other red/yellow songbirds,
 plus non-bird negatives), and pick on measured top-5 accuracy,
 size, license, and Android-webview speed. No model ships on a
 datasheet claim.
+
+### 3.1 Why "make it open source" does not unlock NABirds
+
+Checked Dec 6, 2026. Open source and non-commercial are independent
+axes: ToolCrate is already MIT-licensed and public, and it is still
+an Appcules product. Cornell's terms define commercial use as any
+use by, or to assist the activities of, a for-profit entity —
+charging nothing for the app changes nothing — and they prohibit
+redistributing the dataset or products derived from it. Trained
+weights are a derivative; posting them in a model pack would be
+redistribution to the world, including commercial users, with no
+way to enforce the terms downstream. The permission NABirds grants
+is personal to whoever agreed to its terms. Two lawful routes
+remain:
+
+- **(a) Bring-your-own-model.** The tool is model-agnostic: it
+  accepts a user-supplied `.onnx` + labels file (validated for input
+  shape and label count before use). Anyone who holds NABirds
+  access under their own research agreement can side-load a
+  NABirds-trained model and get full 555-species accuracy on their
+  own machine. Appcules distributes no weights and violates
+  nothing. Tags record which model produced them, and the tag cache
+  is keyed by model fingerprint as well as file fingerprint — a
+  model swap never mixes tag sets.
+- **(b) Written permission from Cornell.** Their terms explicitly
+  provide for requesting it. If granted, the NABirds model can ship
+  as an official pack. This is a parallel, non-code track: one
+  email, no engineering blocked on the answer.
 
 ## 4. Network & privacy posture
 
@@ -73,6 +101,9 @@ the web build fetches from the same pinned URL.
 
 ## 5. Surfaces
 
+- **Bring-your-own-model is a v1 feature** (§3.1a), not an
+  afterthought: "Load my own model" sits next to the default pack
+  in the model screen, with the same species-list and scan flow.
 - **GUI: v1's only surface.** A folder-index tool does not fit the
   one-file-in/one-file-out CLI contract, and Node-side ONNX would
   add a large platform-specific native binary to the CLI zip.
@@ -87,8 +118,10 @@ the web build fetches from the same pinned URL.
 ## 6. Phasing
 
 - **Phase 0** — model bake-off + license verification (no user code).
-- **Phase 1** — the tool: pack download + integrity check, folder
-  scan with progress/cancel, tag cache, filter UI, export matches.
+- **Phase 1** — the tool: pack download + integrity check,
+  bring-your-own-model loading, folder scan with progress/cancel,
+  tag cache, filter UI, export matches. In parallel (non-code):
+  the Cornell permission request (§3.1b).
 - **Phase 2** — additional packs if demand shows up (broader
   wildlife; BirdNET audio mode as a sibling tool).
 - **Phase 3** — CLI/MCP tag export/search, if the tag format has
@@ -97,8 +130,9 @@ the web build fetches from the same pinned URL.
 ## 7. Decisions needed from Anand
 
 1. **Model license stance** — ⭐ ship the commercially clean
-   iNaturalist-CC bird model in v1; treat NABirds as off-limits
-   unless its terms are cleared.
+   iNaturalist-CC bird model as the default pack; NABirds reachable
+   via bring-your-own-model (v1) and a written-permission request
+   to Cornell (parallel track). We never redistribute its weights.
 2. **Pack hosting** — ⭐ GitHub release assets on the toolcrate repo
    (a dedicated `models` release), pinned URL + SHA-256 in the app.
 3. **Placement** — ⭐ Images category with an "AI model" badge.
