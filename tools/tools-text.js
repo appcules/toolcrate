@@ -173,7 +173,14 @@
       examples: ["toolcrate timestamp-converter 1764800000", "toolcrate timestamp-converter 2026-12-03"],
       smoke: { argv: ["1764800000"] },
       run(ctx) {
-        const r = ToolCores["timestamp-converter"](ctx.entries[0].args[0]);
+        const arg = ctx.entries[0].args[0];
+        let r;
+        // A bad value is a usage error (exit 2), per design §5 — the
+        // core's parse failure is caught at validation and returned as a
+        // usageError in the standard voice, like unit-converter's
+        // pre-checks. (Owner decision, Dec 6, 2026.)
+        try { r = ToolCores["timestamp-converter"](arg); }
+        catch (e) { return { usageError: ctx.tool.id + ": " + arg + ": " + e.message }; }
         return { text: r.rows.map(([k, val]) => k + ": " + val).join("\n"), data: r.data };
       },
     },
@@ -223,7 +230,14 @@
       examples: ["toolcrate color-converter '#D97757'", "toolcrate color-converter D97757"],
       smoke: { argv: ["#D97757"] },
       run(ctx) {
-        const r = ToolCores["color-converter"](ctx.entries[0].args[0]);
+        const arg = ctx.entries[0].args[0];
+        let r;
+        // A bad value is a usage error (exit 2), per design §5 — the
+        // core's validation failure is caught at validation and returned
+        // as a usageError in the standard voice, like unit-converter's
+        // pre-checks. (Owner decision, Dec 6, 2026.)
+        try { r = ToolCores["color-converter"](arg); }
+        catch (e) { return { usageError: ctx.tool.id + ": " + arg + ": " + e.message }; }
         return { text: r.rows.map(([k, val]) => k + ": " + val).join("\n"), data: r.data };
       },
     },

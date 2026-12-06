@@ -75,6 +75,33 @@ function runBin(args, { cwd } = {}) {
     assert(run(["rotate-pdf", path.join(DATA, "doc-a.pdf"), "--angle", "45"]).status === 2);
   });
 
+  await t("bad values in timestamp/color converters are usage errors (exit 2), standard voice, nothing written", async () => {
+    const dir = tmp();
+    const ts = run(["timestamp-converter", "notadate", "-o", "out.txt"], { cwd: dir });
+    assert(ts.status === 2, "timestamp exit " + ts.status);
+    assert(/^toolcrate: timestamp-converter: notadate: .+/m.test(ts.stderr), "timestamp error voice wrong: " + ts.stderr);
+    assert(ts.stdout === "", "timestamp wrote to stdout: " + JSON.stringify(ts.stdout));
+    const col = run(["color-converter", "ZZZZZZ", "-o", "out.txt"], { cwd: dir });
+    assert(col.status === 2, "color exit " + col.status);
+    assert(/^toolcrate: color-converter: ZZZZZZ: .+/m.test(col.stderr), "color error voice wrong: " + col.stderr);
+    assert(col.stdout === "", "color wrote to stdout: " + JSON.stringify(col.stdout));
+    assert(fs.readdirSync(dir).length === 0, "a usage error wrote files: " + fs.readdirSync(dir));
+    // Usage errors emit no --json result envelope either (§5): exit 2, empty stdout.
+    const tsJson = run(["timestamp-converter", "notadate", "--json"], { cwd: dir });
+    assert(tsJson.status === 2 && tsJson.stdout === "", "timestamp --json: exit " + tsJson.status + ", stdout " + JSON.stringify(tsJson.stdout));
+    const colJson = run(["color-converter", "ZZZZZZ", "--json"], { cwd: dir });
+    assert(colJson.status === 2 && colJson.stdout === "", "color --json: exit " + colJson.status + ", stdout " + JSON.stringify(colJson.stdout));
+  });
+
+  await t("valid values in timestamp/color converters still exit 0 with correct output", async () => {
+    const ts = run(["timestamp-converter", "1764800000"]);
+    assert(ts.status === 0, "timestamp exit " + ts.status + ": " + ts.stderr);
+    assert(ts.stdout.includes("Unix seconds: 1764800000"), "timestamp output wrong: " + ts.stdout);
+    const col = run(["color-converter", "#D97757"]);
+    assert(col.status === 0, "color exit " + col.status + ": " + col.stderr);
+    assert(col.stdout.includes("RGB: rgb(217, 119, 87)"), "color output wrong: " + col.stdout);
+  });
+
   await t("bulk partial failure exits 1, successes still written, --json stays parseable", async () => {
     const dir = tmp();
     const r = run(["heic-to-jpg", path.join(DATA, "photo.heic"), path.join(DATA, "corrupt.heic"), "--json"], { cwd: dir });
