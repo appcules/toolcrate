@@ -699,4 +699,372 @@
       );
     },
   });
+
+  // ----- Markdown → PDF (Issue #12, docs/design-markdown-pdf.md §2) -----
+  // marked (vendored, MIT) supplies the lexer; the layout engine below is
+  // ours, on pdf-lib's standard fonts — the same core produces identical
+  // output in the GUI, the CLI and over MCP. Standard fonts are WinAnsi:
+  // characters they cannot represent are dropped and COUNTED in the
+  // result, never silently (design §2, honest limits).
+  const MD_ENCODABLE_EXTRA = new Set([0x2018, 0x2019, 0x201C, 0x201D, 0x2013, 0x2014, 0x2026, 0x2022, 0x20AC, 0x2122, 0x2039, 0x203A, 0x00A0]);
+  function mdSanitize(text, state) {
+    let out = "";
+    for (const ch of String(text)) {
+      const cp = ch.codePointAt(0);
+      if (cp <= 0xFF || MD_ENCODABLE_EXTRA.has(cp)) out += ch;
+      else if (cp === 0x2192) out += "->";
+      else if (cp === 0x2190) out += "<-";
+      else { state.dropped++; }
+    }
+    return out;
+  }
+
+  ToolCores["markdown-to-pdf"] = async function (markdown, opts, io) {
+    opts = opts || {};
+    io = io || {};
+    const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+    const marked = window.marked;
+    if (!marked || !marked.lexer) throw new Error("The Markdown engine failed to load.");
+    const state = { dropped: 0 };
+    const doc = await PDFDocument.create();
+    const F = {
+      reg: await doc.embedFont(StandardFonts.Helvetica),
+      bold: await doc.embedFont(StandardFonts.HelveticaBold),
+      ital: await doc.embedFont(StandardFonts.HelveticaOblique),
+      boldItal: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+      code: await doc.embedFont(StandardFonts.Courier),
+      codeBold: await doc.embedFont(StandardFonts.CourierBold),
+    };
+    const pageSize = (opts.pageSize || "letter") === "a4" ? [595.28, 841.89] : [612, 792];
+    const margin = { narrow: 36, normal: 54, wide: 72 }[opts.margin || "normal"] || 54;
+    const [pageW, pageH] = pageSize;
+    const contentW = pageW - margin * 2;
+    const contentH = pageH - margin * 2;
+    const INK = rgb(0.13, 0.13, 0.13), GRAY = rgb(0.45, 0.45, 0.45), LINK = rgb(0.05, 0.3, 0.8), CODEBG = rgb(0.95, 0.95, 0.96), RULE = rgb(0.8, 0.8, 0.8);
+
+    let page = null, y = 0; // y = distance from the TOP edge to the next line's top
+    const pageLinks = new Map(); // page -> [{rect, href}]
+    function newPage() {
+      page = doc.addPage(pageSize);
+      pageLinks.set(page, []);
+      y = margin;
+    }
+    newPage();
+    const baseline = (topY, size) => pageH - topY - size;
+    function ensureSpace(h) { if (y + h > pageH - margin) newPage(); }
+
+    function fontFor(run) {
+      if (run.code) return run.bold ? F.codeBold : F.code;
+      if (run.bold && run.italic) return F.boldItal;
+      if (run.bold) return F.bold;
+      if (run.italic) return F.ital;
+      return F.reg;
+    }
+    // Flatten marked inline tokens into styled runs.
+    function flattenInline(tokens, style, runs) {
+      runs = runs || [];
+      for (const tok of tokens || []) {
+        switch (tok.type) {
+          case "text": case "escape":
+            if (tok.tokens) flattenInline(tok.tokens, style, runs);
+            else runs.push({ ...style, text: mdSanitize(tok.text || "", state) });
+            break;
+          case "strong": flattenInline(tok.tokens, { ...style, bold: true }, runs); break;
+          case "em": flattenInline(tok.tokens, { ...style, italic: true }, runs); break;
+          case "del": flattenInline(tok.tokens, style, runs); break;
+          case "codespan": runs.push({ ...style, code: true, text: mdSanitize(tok.text || "", state) }); break;
+          case "link": flattenInline(tok.tokens, { ...style, link: tok.href }, runs); break;
+          case "image": runs.push({ ...style, italic: true, text: mdSanitize("[image: " + (tok.text || tok.href || "") + "]", state) }); break;
+          case "br": runs.push({ br: true }); break;
+          default: if (tok.text) runs.push({ ...style, text: mdSanitize(tok.text, state) });
+        }
+      }
+      return runs;
+    }
+    // Split runs into words, then greedily wrap into lines of {words:[{text,font,size,color,link}], width}.
+    function wrapRuns(runs, size, maxW) {
+      const words = [];
+      for (const run of runs) {
+        if (run.br) { words.push({ br: true }); continue; }
+        const font = fontFor(run);
+        const parts = String(run.text).split(/(\s+)/);
+        for (const part of parts) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) { if (words.length && !words[words.length - 1].br) words[words.length - 1].spaceAfter = true; continue; }
+          words.push({ text: part, font, size, link: run.link || null, color: run.link ? LINK : INK, spaceAfter: false });
+        }
+      }
+      const spaceW = F.reg.widthOfTextAtSize(" ", size);
+      const lines = [];
+      let line = [], lineW = 0;
+      const flush = () => { lines.push(line); line = []; lineW = 0; };
+      for (const w of words) {
+        if (w.br) { flush(); continue; }
+        const ww = w.font.widthOfTextAtSize(w.text, size);
+        const add = (line.length ? spaceW : 0) + ww;
+        if (line.length && lineW + add > maxW) flush();
+        if (line.length) lineW += spaceW;
+        line.push({ ...w, width: ww });
+        lineW += ww;
+      }
+      if (line.length || !lines.length) flush();
+      return lines;
+    }
+    function drawLines(lines, x, size, leading, extra) {
+      extra = extra || {};
+      for (const line of lines) {
+        ensureSpace(leading);
+        if (extra.bar) page.drawRectangle({ x: extra.barX, y: baseline(y, size) - 3, width: 2, height: leading, color: rgb(0.75, 0.78, 0.85) });
+        let cx = x;
+        line.forEach((w, i) => {
+          if (i > 0) cx += F.reg.widthOfTextAtSize(" ", size);
+          page.drawText(w.text, { x: cx, y: baseline(y, size), size, font: w.font, color: w.color });
+          if (w.link) {
+            page.drawLine({ start: { x: cx, y: baseline(y, size) - 1.5 }, end: { x: cx + w.width, y: baseline(y, size) - 1.5 }, thickness: 0.6, color: LINK });
+            pageLinks.get(page).push({ rect: [cx, baseline(y, size) - 2.5, cx + w.width, baseline(y, size) + size], href: w.link });
+          }
+          cx += w.width;
+        });
+        y += leading;
+      }
+    }
+    function renderParagraph(tokens, o) {
+      o = o || {};
+      const size = o.size || 11, leading = size * 1.45;
+      const indent = o.indent || 0;
+      const style = o.italic ? { italic: true } : {};
+      const lines = wrapRuns(flattenInline(tokens, style), size, contentW - indent);
+      drawLines(lines, margin + indent, size, leading, o.quote ? { bar: true, barX: margin + indent - 9 } : null);
+      y += o.spaceAfter !== undefined ? o.spaceAfter : 7;
+    }
+    function renderCodeBlock(text) {
+      const size = 9, leading = 12.5;
+      const charW = F.code.widthOfTextAtSize("M", size);
+      const maxChars = Math.max(10, Math.floor((contentW - 14) / charW));
+      const rawLines = mdSanitize(text.replace(/\n$/, ""), state).split("\n");
+      const lines = [];
+      for (const raw of rawLines) {
+        if (raw.length <= maxChars) lines.push(raw);
+        else for (let i = 0; i < raw.length; i += maxChars) lines.push(raw.slice(i, i + maxChars));
+      }
+      for (const line of lines) {
+        ensureSpace(leading);
+        page.drawRectangle({ x: margin, y: baseline(y, size) - 3, width: contentW, height: leading, color: CODEBG });
+        if (line) page.drawText(line, { x: margin + 7, y: baseline(y, size), size, font: F.code, color: INK });
+        y += leading;
+      }
+      y += 8;
+    }
+    function renderList(token, depth) {
+      const indent = depth * 20;
+      token.items.forEach((item, idx) => {
+        const marker = token.ordered ? String((token.start || 1) + idx) + "." : "•";
+        let markerDrawn = false;
+        for (const sub of item.tokens || []) {
+          if (sub.type === "list") { renderList(sub, depth + 1); continue; }
+          if (sub.type === "code") { renderCodeBlock(sub.text); continue; }
+          const toks = sub.tokens || (sub.type === "text" ? [{ type: "text", text: sub.text }] : []);
+          const size = 11, leading = size * 1.45;
+          const lines = wrapRuns(flattenInline(toks, {}), size, contentW - indent - 20);
+          for (const line of lines) {
+            ensureSpace(leading);
+            if (!markerDrawn) {
+              page.drawText(marker, { x: margin + indent, y: baseline(y, size), size, font: F.reg, color: INK });
+              markerDrawn = true;
+            }
+            let cx = margin + indent + 20;
+            line.forEach((w, i) => {
+              if (i > 0) cx += F.reg.widthOfTextAtSize(" ", size);
+              page.drawText(w.text, { x: cx, y: baseline(y, size), size, font: w.font, color: w.color });
+              cx += w.width;
+            });
+            y += leading;
+          }
+          y += 2;
+        }
+      });
+      if (depth === 0) y += 5;
+    }
+    function renderTable(token) {
+      const size = 10, leading = 13.5, padX = 6, padY = 4;
+      const cols = token.header.length;
+      const cellText = (cell) => flattenInline(cell.tokens, {}).map((r) => r.text || "").join("");
+      const widths = [];
+      for (let c = 0; c < cols; c++) {
+        let w = F.bold.widthOfTextAtSize(cellText(token.header[c]), size);
+        for (const row of token.rows) w = Math.max(w, F.reg.widthOfTextAtSize(cellText(row[c]), size));
+        widths.push(w + padX * 2);
+      }
+      const total = widths.reduce((a, b) => a + b, 0);
+      if (total > contentW) { const f = contentW / total; for (let i = 0; i < cols; i++) widths[i] = Math.max(42, widths[i] * f); }
+      const drawRow = (cells, isHeader) => {
+        const wrapped = cells.map((cell, c) => wrapRuns(flattenInline(cell.tokens, isHeader ? { bold: true } : {}), size, widths[c] - padX * 2));
+        const rowH = Math.max(...wrapped.map((l) => l.length)) * leading + padY * 2;
+        ensureSpace(rowH);
+        let cx = margin;
+        const topPdf = pageH - y;
+        cells.forEach((cell, c) => {
+          page.drawRectangle({ x: cx, y: topPdf - rowH, width: widths[c], height: rowH, color: isHeader ? rgb(0.93, 0.93, 0.95) : rgb(1, 1, 1), borderColor: RULE, borderWidth: 0.5 });
+          let ly = y + padY;
+          for (const line of wrapped[c]) {
+            let wx = cx + padX;
+            line.forEach((w, i) => {
+              if (i > 0) wx += F.reg.widthOfTextAtSize(" ", size);
+              page.drawText(w.text, { x: wx, y: pageH - ly - size, size, font: w.font, color: INK });
+              wx += w.width;
+            });
+            ly += leading;
+          }
+          cx += widths[c];
+        });
+        y += rowH;
+        return rowH;
+      };
+      drawRow(token.header, true);
+      for (const row of token.rows) drawRow(row, false);
+      y += 8;
+    }
+    async function renderImageBlock(tok) {
+      let placed = false;
+      if (io.resolveImage) {
+        try {
+          const res = await io.resolveImage(tok.href);
+          if (res && res.bytes) {
+            const img = res.format === "png" ? await doc.embedPng(res.bytes) : await doc.embedJpg(res.bytes);
+            const scale = Math.min(1, contentW / img.width, (contentH * 0.45) / img.height);
+            const w = img.width * scale, h = img.height * scale;
+            ensureSpace(h + 8);
+            page.drawImage(img, { x: margin + (contentW - w) / 2, y: pageH - y - h, width: w, height: h });
+            y += h + 8;
+            placed = true;
+          }
+        } catch { /* fall through to the placeholder */ }
+      }
+      if (!placed) renderParagraph([{ type: "text", text: "[Image: " + (tok.text || tok.href || "") + "]" }], { italic: true, size: 10 });
+    }
+
+    const tokens = marked.lexer(String(markdown == null ? "" : markdown));
+    const HEADING_SIZES = [24, 19, 16, 14, 12.5, 11.5];
+    for (const tok of tokens) {
+      switch (tok.type) {
+        case "space": break;
+        case "heading": {
+          const size = HEADING_SIZES[Math.min(6, Math.max(1, tok.depth)) - 1];
+          if (y > margin) y += tok.depth <= 2 ? 13 : 9;
+          const lines = wrapRuns(flattenInline(tok.tokens, { bold: true }), size, contentW);
+          drawLines(lines, margin, size, size * 1.3);
+          y += 6;
+          break;
+        }
+        case "paragraph": {
+          const only = (tok.tokens || []).filter((t) => t.type !== "text" || (t.text || "").trim() !== "");
+          if (only.length === 1 && only[0].type === "image") { await renderImageBlock(only[0]); break; }
+          renderParagraph(tok.tokens);
+          break;
+        }
+        case "text": renderParagraph(tok.tokens || [{ type: "text", text: tok.text }]); break;
+        case "list": renderList(tok, 0); break;
+        case "code": renderCodeBlock(tok.text || ""); break;
+        case "blockquote":
+          for (const sub of tok.tokens || []) {
+            if (sub.type === "paragraph") renderParagraph(sub.tokens, { indent: 16, quote: true, italic: true });
+            else if (sub.type === "list") renderList(sub, 1);
+          }
+          break;
+        case "hr":
+          ensureSpace(14);
+          page.drawLine({ start: { x: margin, y: pageH - y - 6 }, end: { x: margin + contentW, y: pageH - y - 6 }, thickness: 0.75, color: RULE });
+          y += 14;
+          break;
+        case "table": renderTable(tok); break;
+        case "html": renderParagraph([{ type: "text", text: tok.text || "" }], { size: 10 }); break;
+        default: break;
+      }
+    }
+
+    // Link annotations + page-number footers, now that every page exists.
+    const { PDFName, PDFString } = window.PDFLib;
+    const pages = doc.getPages();
+    pages.forEach((pg, i) => {
+      const links = pageLinks.get(pg) || [];
+      if (links.length) {
+        const refs = links.map((l) => {
+          const action = doc.context.obj({ Type: "Action", S: "URI", URI: PDFString.of(l.href) });
+          const actionRef = doc.context.register(action);
+          const annot = doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: l.rect, Border: [0, 0, 0], A: actionRef });
+          return doc.context.register(annot);
+        });
+        pg.node.set(PDFName.of("Annots"), doc.context.obj(refs));
+      }
+      const label = "Page " + (i + 1) + " of " + pages.length;
+      const tw = F.reg.widthOfTextAtSize(label, 8);
+      pg.drawText(label, { x: (pageW - tw) / 2, y: margin * 0.5, size: 8, font: F.reg, color: GRAY });
+    });
+
+    return { bytes: await doc.save(), pages: pages.length, droppedChars: state.dropped };
+  };
+
+  ToolRegistry.register({
+    id: "markdown-to-pdf", name: "Markdown to PDF", category: "PDF", icon: "📝",
+    description: "Turn Markdown into a clean, typeset PDF — headings, lists, tables and code, all on your device.",
+    keywords: "markdown md pdf convert export document notes readme",
+    cli: {
+      mcp: true,
+      inputs: "text", outputKind: "files",
+      options: [
+        { name: "page-size", kind: "tool", type: "string", values: ["letter", "a4"], default: "letter", help: "Page size." },
+        { name: "margin", kind: "tool", type: "string", values: ["narrow", "normal", "wide"], default: "normal", help: "Margin preset." },
+      ],
+      examples: ["toolcrate markdown-to-pdf notes.md", "cat README.md | toolcrate markdown-to-pdf --page-size a4 -o readme.pdf"],
+      smoke: { stdin: "# Title\n\nHello **world** — a paragraph with a [link](https://example.com).\n\n- one\n- two\n\n```js\ncode();\n```\n" },
+      async run(ctx) {
+        const entry = ctx.entries[0];
+        const srcName = entry && entry.name && entry.name !== "stdin" ? entry.name.split(/[\\/]/).pop() : "document";
+        const outName = srcName.replace(/\.(md|markdown|txt)$/i, "") + ".pdf";
+        const baseDir = entry && entry.name && entry.name !== "stdin" ? entry.name.replace(/[\\/][^\\/]*$/, "") : null;
+        const io = {
+          resolveImage: async (href) => {
+            if (!ctx.backends || !ctx.backends.mdImage || !baseDir) return null;
+            return ctx.backends.mdImage(baseDir, href);
+          },
+        };
+        const res = await ToolCores["markdown-to-pdf"](entry.text, { pageSize: ctx.opts.pageSize, margin: ctx.opts.margin }, io);
+        return { artifacts: [{ name: outName, bytes: res.bytes }], data: { pages: res.pages, droppedChars: res.droppedChars } };
+      },
+    },
+    render(c, H) {
+      let fileName = "document";
+      const ta = document.createElement("textarea");
+      ta.placeholder = "Paste Markdown here…";
+      ta.style.minHeight = "180px";
+      const pageSel = document.createElement("select");
+      pageSel.innerHTML = '<option value="letter">US Letter</option><option value="a4">A4</option>';
+      const marginSel = document.createElement("select");
+      marginSel.innerHTML = '<option value="narrow">Narrow margins</option><option value="normal" selected>Normal margins</option><option value="wide">Wide margins</option>';
+      const out = H.resultArea();
+      const btn = H.button("Create PDF", async () => {
+        out.innerHTML = "";
+        const md = ta.value;
+        if (!md.trim()) { out.append(H.el("span", "error", "Paste some Markdown first, or choose a .md file.")); return; }
+        try {
+          const res = await ToolCores["markdown-to-pdf"](md, { pageSize: pageSel.value, margin: marginSel.value }, {});
+          const blob = new Blob([res.bytes], { type: "application/pdf" });
+          out.append(H.el("span", "", "✓ " + res.pages + " page" + (res.pages === 1 ? "" : "s") + "  "), H.download(blob, fileName.replace(/\.(md|markdown|txt)$/i, "") + ".pdf"));
+          if (res.droppedChars > 0) out.append(H.el("p", "note", "Note: " + res.droppedChars + " character(s) the standard PDF fonts can't show (emoji, CJK, …) were left out."));
+        } catch (e) { out.append(H.el("span", "error", "✗ " + e.message)); }
+      });
+      c.append(
+        H.el("p", "note", "Headings, lists, tables, code blocks and links, typeset on your device. Images referenced by web addresses aren't fetched — nothing leaves your machine."),
+        H.dropzone({
+          accept: ".md,.markdown,.txt,text/markdown,text/plain", multiple: false,
+          label: "Drop a .md file here or click to choose",
+          onFiles: async (f) => { if (f && f[0]) { fileName = f[0].name; ta.value = await f[0].text(); } },
+        }),
+        ta,
+        H.row(H.el("label", "", "Page: "), pageSel, H.el("label", "", " Margins: "), marginSel),
+        H.row(btn),
+        out
+      );
+    },
+  });
 })();

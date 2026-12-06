@@ -15,6 +15,7 @@ global.window = globalThis;
 global.PDFLib = require(path.join(ROOT, "vendor", "pdf-lib.min.js"));
 global.JSZip = require(path.join(ROOT, "vendor", "jszip.min.js"));
 global.qrcode = require(path.join(ROOT, "vendor", "qrcode-generator.js"));
+global.marked = require(path.join(ROOT, "vendor", "marked.min.js"));
 
 require(path.join(ROOT, "config.js"));
 require(path.join(ROOT, "tools", "registry.js"));
@@ -28,6 +29,19 @@ for (const f of ["tools-pdf.js", "tools-image.js", "tools-data.js", "tools-text.
 const backends = {
   png: require("./png.js"),
   raster: require("./raster.js"),
+  // markdown-to-pdf image resolution (CLI/MCP only): a relative image
+  // reference inside a .md file resolves against the file's folder.
+  // Remote URLs are never fetched — ToolCrate makes no network calls.
+  mdImage(baseDir, href) {
+    const fs = require("fs");
+    if (!baseDir || !href || /^(https?:|data:|\/)/i.test(href)) return null;
+    const p = path.resolve(baseDir, href);
+    if (!p.startsWith(path.resolve(baseDir) + path.sep)) return null;
+    const ext = path.extname(p).toLowerCase();
+    const format = ext === ".png" ? "png" : (ext === ".jpg" || ext === ".jpeg") ? "jpg" : null;
+    if (!format || !fs.existsSync(p)) return null;
+    return { bytes: new Uint8Array(fs.readFileSync(p)), format };
+  },
 };
 
 module.exports = {
