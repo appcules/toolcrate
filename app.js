@@ -155,16 +155,34 @@
   renderSidebar();
   route();
 
-  // ---------- auto-update (Tauri app only; silent no-op in a browser) ----
-  // Checks the latest GitHub Release once, shortly after start. If a newer
-  // signed build exists, ask, then download + install + offer a restart.
-  // Any failure (offline, no release yet) is ignored by design.
-  async function checkForUpdates() {
+  // ---------- updates ---------------------------------------------------
+  // One check, two modes. Auto (once, shortly after launch): prompt only
+  // when a newer signed build exists; failures stay silent so an offline
+  // launch is never nagged. Manual (footer "Check for updates" button):
+  // ALWAYS report the outcome — update available, up to date, or the check
+  // failed. In a plain browser there is no updater; the manual check says
+  // so next to the button instead of failing quietly.
+  function showUpdateStatus(text) { $("updateStatus").textContent = text; }
+  async function checkForUpdates(manual) {
     const T = window.__TAURI__;
-    if (!T || !T.updater || !T.dialog) return;
+    if (!T || !T.updater || !T.dialog) {
+      if (manual) {
+        showUpdateStatus("Updates are managed in the installed " + cfg.name +
+          " app — this browser copy can't check for updates.");
+      }
+      return;
+    }
     try {
       const update = await T.updater.check();
-      if (!update) return;
+      if (!update) {
+        if (manual) {
+          await T.dialog.message(
+            "You're up to date — " + cfg.name + " " + (cfg.version || "") + " is the latest version.",
+            { title: "Check for updates", kind: "info" }
+          );
+        }
+        return;
+      }
       const ok = await T.dialog.confirm(
         cfg.name + " " + update.version + " is available (you have " + update.currentVersion + "). Download and install it now?",
         { title: "Update available", kind: "info" }
@@ -176,7 +194,18 @@
         { title: "Update ready", kind: "info" }
       );
       if (restart && T.process) await T.process.relaunch();
-    } catch (e) { /* stay silent */ }
+    } catch (e) {
+      console.warn("Update check failed:", e);
+      if (manual) {
+        try {
+          await T.dialog.message(
+            "Couldn't check for updates. Check your internet connection and try again.",
+            { title: "Check for updates", kind: "error" }
+          );
+        } catch (e2) { /* the dialog itself is unavailable — nothing more to show */ }
+      }
+    }
   }
-  setTimeout(checkForUpdates, 3000);
+  $("updateBtn").addEventListener("click", () => checkForUpdates(true));
+  setTimeout(() => checkForUpdates(false), 3000);
 })();
