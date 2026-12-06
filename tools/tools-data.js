@@ -135,53 +135,86 @@
     },
   });
 
+  ToolCores["hash-generator"] = async function (text) {
+    const data = new TextEncoder().encode(text);
+    const hashes = {};
+    for (const algo of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) {
+      const buf = await crypto.subtle.digest(algo, data);
+      hashes[algo] = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return hashes;
+  };
+
   ToolRegistry.register({
     id: "hash-generator", name: "Hash Generator", category: "Data", icon: "#️⃣",
     description: "SHA-1 / SHA-256 / SHA-384 / SHA-512 hashes of any text.",
     keywords: "hash sha256 sha512 checksum developer security",
+    cli: {
+      inputs: "text",
+      examples: ["toolcrate hash-generator notes.txt", "echo hello | toolcrate hash-generator"],
+      smoke: { stdin: "hello" },
+      async run(ctx) {
+        const hashes = await ToolCores["hash-generator"](ctx.entries[0].text);
+        return {
+          text: Object.entries(hashes).map(([a, h]) => a + ":  " + h).join("\n"),
+          data: hashes,
+        };
+      },
+    },
     render(c, H) {
       const io = H.textIO({ inputPlaceholder: "Text to hash…", outputPlaceholder: "Hashes appear here…" });
       c.append(io.wrap, H.row(H.button("Generate Hashes", async () => {
         io.err.textContent = "";
-        const data = new TextEncoder().encode(io.input.value);
-        const lines = [];
-        for (const algo of ["SHA-1", "SHA-256", "SHA-384", "SHA-512"]) {
-          const buf = await crypto.subtle.digest(algo, data);
-          lines.push(algo + ":  " + [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
-        }
-        io.output.value = lines.join("\n");
+        const hashes = await ToolCores["hash-generator"](io.input.value);
+        io.output.value = Object.entries(hashes).map(([a, h]) => a + ":  " + h).join("\n");
       })));
     },
   });
+
+  ToolCores["diff-checker"] = function (textA, textB) {
+    const A = textA.split("\n"), B = textB.split("\n");
+    const setA = new Map(); A.forEach((l) => setA.set(l, (setA.get(l) || 0) + 1));
+    const setB = new Map(); B.forEach((l) => setB.set(l, (setB.get(l) || 0) + 1));
+    const lines = [], added = [], removed = [];
+    let unchanged = 0;
+    const usedB = new Map();
+    for (const l of A) {
+      const avail = (setB.get(l) || 0) - (usedB.get(l) || 0);
+      if (avail > 0) { usedB.set(l, (usedB.get(l) || 0) + 1); lines.push("  " + l); unchanged++; }
+      else { lines.push("− " + l); removed.push(l); }
+    }
+    const usedA = new Map();
+    for (const l of B) {
+      const avail = (setA.get(l) || 0) - (usedA.get(l) || 0);
+      if (avail > 0) usedA.set(l, (usedA.get(l) || 0) + 1);
+      else { lines.push("+ " + l); added.push(l); }
+    }
+    return { lines, added, removed, unchanged };
+  };
 
   ToolRegistry.register({
     id: "diff-checker", name: "Diff Checker", category: "Data", icon: "🔍",
     description: "Compare two texts line by line — see what was added and removed.",
     keywords: "diff compare text difference changes developer",
+    cli: {
+      inputs: "text", fileCount: 2,
+      missingInput: "diff-checker needs two texts (two files, or one file plus stdin)",
+      examples: ["toolcrate diff-checker old.txt new.txt", "toolcrate diff-checker old.txt - < new.txt"],
+      smoke: { argv: ["{DATA}/notes.txt", "{DATA}/notes.txt"] },
+      run(ctx) {
+        const r = ToolCores["diff-checker"](ctx.entries[0].text, ctx.entries[1].text);
+        return { text: r.lines.join("\n"), data: { added: r.added, removed: r.removed, unchanged: r.unchanged } };
+      },
+    },
     render(c, H) {
       const a = document.createElement("textarea"); a.placeholder = "Original text…";
       const b = document.createElement("textarea"); b.placeholder = "Changed text…";
       const out = H.resultArea();
       c.append(a, b, H.row(H.button("Compare", () => {
         out.innerHTML = "";
-        const A = a.value.split("\n"), B = b.value.split("\n");
-        const setA = new Map(); A.forEach((l) => setA.set(l, (setA.get(l) || 0) + 1));
-        const setB = new Map(); B.forEach((l) => setB.set(l, (setB.get(l) || 0) + 1));
+        const { lines } = ToolCores["diff-checker"](a.value, b.value);
         const pre = H.el("pre");
         pre.style.whiteSpace = "pre-wrap"; pre.style.fontSize = "13.5px";
-        const lines = [];
-        const usedB = new Map();
-        for (const l of A) {
-          const avail = (setB.get(l) || 0) - (usedB.get(l) || 0);
-          if (avail > 0) { usedB.set(l, (usedB.get(l) || 0) + 1); lines.push("  " + l); }
-          else lines.push("− " + l);
-        }
-        const usedA = new Map();
-        for (const l of B) {
-          const avail = (setA.get(l) || 0) - (usedA.get(l) || 0);
-          if (avail > 0) usedA.set(l, (usedA.get(l) || 0) + 1);
-          else lines.push("+ " + l);
-        }
         pre.textContent = lines.join("\n") || "(no lines)";
         out.append(pre, H.el("p", "note", "− removed from original · + added in changed · unchanged lines shown plain. (Set-based line diff, order-insensitive.)"));
       })), out);

@@ -22,6 +22,14 @@ for (const f of ["tools-pdf.js", "tools-image.js", "tools-data.js", "tools-text.
   require(path.join(ROOT, "tools", f));
 }
 
+// Node-only backends the CLI descriptors may use via ctx.backends (the
+// GUI never sees them): a zlib PNG writer and the raster backend that
+// stands in for the browser Canvas under Node.
+const backends = {
+  png: require("./png.js"),
+  raster: require("./raster.js"),
+};
+
 module.exports = {
   ROOT,
   config: global.APP_CONFIG,
@@ -29,4 +37,5 @@ module.exports = {
   cores: global.ToolCores,
   PDFLib: global.PDFLib,
   JSZip: global.JSZip,
+  backends,
 };

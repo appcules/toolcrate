@@ -86,12 +86,17 @@ function parseArgs(tool, argv, spec) {
       name = a.slice(1);
       inlineVal = undefined;
     }
-    const flag = byName.get(name) || byAlias.get(name);
+    let flag = byName.get(name) || byAlias.get(name);
+    let negated = false;
+    if (!flag && name.startsWith("no-")) {
+      const base = byName.get(name.slice(3));
+      if (base && base.type === "boolean") { flag = base; negated = true; }
+    }
     if (!flag) throw new UsageError("unknown flag " + (a.startsWith("--") ? "--" + name : "-" + name) + " (try: toolcrate " + tool.id + " --help)");
     const key = camel(flag.name);
     if (flag.type === "boolean") {
       if (inlineVal !== undefined) throw new UsageError("--" + flag.name + " does not take a value");
-      opts[key] = true;
+      opts[key] = !negated;
       continue;
     }
     const raw = inlineVal !== undefined ? inlineVal : argv[++i];
@@ -110,13 +115,21 @@ function parseArgs(tool, argv, spec) {
       throw new UsageError("bad value for --quality: " + opts[key] + " (expected 1–100)");
     }
   }
+  for (const f of spec) {
+    if (f.required && !opts.help && opts[camel(f.name)] === undefined) {
+      throw new UsageError("--" + f.name + " is required" + (f.values ? " (one of: " + f.values.join(", ") + ")" : "") + " — try: toolcrate " + tool.id + " --help");
+    }
+  }
   return { opts, positionals };
 }
 
 // ---------- generated help ----------------------------------------------
 function flagLine(f) {
   const left = (f.alias ? "-" + f.alias + ", " : "") + "--" + f.name + (f.metavar ? " " + f.metavar : "");
-  return "  " + left.padEnd(26) + (f.help || "") + (f.default !== undefined && f.type !== "boolean" ? " (default: " + f.default + ")" : "");
+  let note = "";
+  if (f.default !== undefined && f.type !== "boolean") note = " (default: " + f.default + ")";
+  if (f.type === "boolean" && f.default === true) note = " (default: on — use --no-" + f.name + " to turn it off)";
+  return "  " + left.padEnd(26) + (f.help || "") + note;
 }
 function argsPattern(tool) {
   const cli = tool.cli;
@@ -182,6 +195,11 @@ function listTools(registry, config) {
 }
 
 // ---------- input resolution --------------------------------------------
+// fs.readFileSync returns pooled Buffers for small files (a shared 8 KB
+// slab with a nonzero byteOffset) — several cores and vendored libs read
+// .buffer directly and would see the slab, not the file. Normalize every
+// input to a standalone Uint8Array copy at the border.
+const u8copy = (buf) => new Uint8Array(buf);
 function readStdin() {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -218,12 +236,14 @@ async function resolveInputs(tool, positionals, opts) {
   if (cls === "text") {
     const want = cli.fileCount || 1;
     if (positionals.length > want) throw new UsageError(tool.id + " takes " + (want === 1 ? "one text input" : want + " text inputs") + " (got " + positionals.length + ")");
+    if (want > 1 && positionals.length === 0) throw new UsageError(cli.missingInput || (tool.id + " needs " + want + " text inputs"));
+    let stdinBuf = null;
     const entries = [];
     for (let i = 0; i < want; i++) {
       const p = positionals[i];
       if (p === undefined || p === "-") {
-        const buf = await readStdin();
-        entries.push({ name: "stdin", text: buf.toString("utf8") });
+        if (stdinBuf === null) stdinBuf = await readStdin();
+        entries.push({ name: "stdin", text: stdinBuf.toString("utf8") });
       } else {
         if (!fs.existsSync(p)) throw new UsageError("missing input: " + p + " (no such file)");
         entries.push({ name: p, text: fs.readFileSync(p, "utf8") });
@@ -239,25 +259,25 @@ async function resolveInputs(tool, positionals, opts) {
     if (p === "-") {
       if (cls === "combine") throw new UsageError(tool.id + " cannot read inputs from stdin (it combines named files)");
       const buf = await readStdin();
-      entries.push({ name: "stdin", bytes: buf });
+      entries.push({ name: "stdin", bytes: u8copy(buf) });
       continue;
     }
     let stat = null;
     try { stat = fs.statSync(p); } catch { /* handled below */ }
     if (stat && stat.isDirectory()) {
       if (cls === "single") throw new UsageError(tool.id + " takes one file, not a directory: " + p);
-      for (const f of expandDir(p, cli, opts.recursive)) entries.push({ name: f, path: f, bytes: fs.readFileSync(f) });
+      for (const f of expandDir(p, cli, opts.recursive)) entries.push({ name: f, path: f, bytes: u8copy(fs.readFileSync(f)) });
       continue;
     }
     if (!stat && /[*?]/.test(p) && typeof fs.globSync === "function") {
       const hits = fs.globSync(p).sort();
-      if (hits.length) { for (const f of hits) entries.push({ name: f, path: f, bytes: fs.readFileSync(f) }); continue; }
+      if (hits.length) { for (const f of hits) entries.push({ name: f, path: f, bytes: u8copy(fs.readFileSync(f)) }); continue; }
     }
     if (!stat) {
       if (cls === "batch") { entries.push({ name: p, missing: true }); continue; }
       throw new UsageError("missing input: " + p + " (no such file)");
     }
-    entries.push({ name: p, path: p, bytes: fs.readFileSync(p) });
+    entries.push({ name: p, path: p, bytes: u8copy(fs.readFileSync(p)) });
   }
   if (!entries.length) throw new UsageError("missing input: no files matched");
   return entries;
@@ -346,7 +366,8 @@ async function runTool(tool, argv, env) {
       for (const a of artifacts) zip.file(a.name, a.bytes);
       const zipBytes = await zip.generateAsync({ type: "uint8array" });
       const zipArtifact = { name: tool.cli.zipName, bytes: zipBytes };
-      if (tool.cli.zipReplaces) artifacts = [zipArtifact];
+      const replaces = res && res.zipReplaces !== undefined ? res.zipReplaces : tool.cli.zipReplaces;
+      if (replaces) artifacts = [zipArtifact];
       else artifacts = [...artifacts, zipArtifact];
     }
     if (opts.output && artifacts.length > 1) {
@@ -366,7 +387,7 @@ async function runTool(tool, argv, env) {
     return entry;
   }
 
-  const ctx = { tool, opts, entries, cores: env.cores, config };
+  const ctx = { tool, opts, entries, cores: env.cores, config, backends: env.backends };
   if (tool.cli.inputs === "batch") {
     for (const entry of entries) {
       if (entry.missing) {
@@ -376,6 +397,7 @@ async function runTool(tool, argv, env) {
       }
       try {
         const res = await tool.cli.run({ ...ctx, entry, entries: [entry] });
+        if (res && res.usageError) throw new UsageError(res.usageError);
         const out = await deliver(entry.name, res);
         results.push(out);
         if (out.status === "ok") for (const o of out.outputs) say("ok " + entry.name + " -> " + o.file + " (" + o.bytes + " bytes)");
@@ -390,6 +412,7 @@ async function runTool(tool, argv, env) {
     const name = entries.length === 1 ? entries[0].name : entries.map((e) => e.name).join(", ");
     try {
       const res = await tool.cli.run(ctx);
+      if (res && res.usageError) throw new UsageError(res.usageError);
       const out = await deliver(name, res);
       results.push(out);
       if (out.status === "ok") {
