@@ -16,6 +16,14 @@ const DL = path.join(__dirname, "downloads");
 fs.rmSync(DL, { recursive: true, force: true });
 fs.mkdirSync(DL, { recursive: true });
 
+// The app's real current version, read from config.js — updater tests
+// must derive their expectations from it, never hardcode a version
+// string (hardcoding "0.3.1" is what rotted four tests when 0.4.0
+// shipped). NEWER_VERSION is a synthetic far-future release that can
+// never collide with a real one.
+const CURRENT_VERSION = fs.readFileSync(path.join(ROOT, "config.js"), "utf8").match(/version:\s*"([^"]+)"/)[1];
+const NEWER_VERSION = "99.0.0";
+
 const results = [];
 async function t(name, fn) {
   try { await fn(); results.push(["PASS", name]); console.log("PASS  " + name); }
@@ -100,7 +108,7 @@ async function waitDownload(namePart, timeout = 15000) {
   // the same prompt text when an update exists) is what gets asserted.
   await t("Footer shows the app version and a Check for updates button", async () => {
     const note = await page.$eval("#footerNote", (e) => e.textContent);
-    assert(note.includes("ToolCrate v0.3.1"), "footer: " + note);
+    assert(note.includes("ToolCrate v" + CURRENT_VERSION), "footer: " + note);
     const btn = await page.$eval("#updateBtn", (e) => e.textContent);
     assert(btn.includes("Check for updates"), "button label: " + btn);
   });
@@ -114,12 +122,13 @@ async function waitDownload(namePart, timeout = 15000) {
   async function updatePage(scenario) {
     const p = await browser.newPage();
     p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
-    await p.evaluateOnNewDocument((sc) => {
+    await p.evaluateOnNewDocument((cfg) => {
+      const sc = cfg.sc;
       const calls = { confirm: [], message: [], downloads: 0, checks: 0 };
       window.__updateCalls = calls;
       const fakeUpdate = {
-        version: "0.4.0",
-        currentVersion: "0.3.1",
+        version: cfg.newer,
+        currentVersion: cfg.current,
         downloadAndInstall: async () => { calls.downloads++; },
       };
       window.__TAURI__ = {
@@ -137,7 +146,7 @@ async function waitDownload(namePart, timeout = 15000) {
         },
         process: { relaunch: async () => {} },
       };
-    }, scenario);
+    }, { sc: scenario, current: CURRENT_VERSION, newer: NEWER_VERSION });
     await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
     return p;
   }
@@ -150,7 +159,7 @@ async function waitDownload(namePart, timeout = 15000) {
       await p.waitForFunction(() => window.__updateCalls.confirm.length > 0);
       const calls = await p.evaluate(() => window.__updateCalls);
       const prompt = calls.confirm.find((c) => c.at >= clickedAt) || calls.confirm[0];
-      assert(prompt.msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + prompt.msg);
+      assert(prompt.msg.includes("ToolCrate " + NEWER_VERSION + " is available (you have " + CURRENT_VERSION + ")"), "prompt: " + prompt.msg);
       assert(prompt.msg.includes("Download and install it now?"), "prompt: " + prompt.msg);
     } finally { await p.close(); }
   });
@@ -161,7 +170,7 @@ async function waitDownload(namePart, timeout = 15000) {
       await p.waitForFunction(() => window.__updateCalls.message.length > 0);
       const calls = await p.evaluate(() => window.__updateCalls);
       assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
-      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes(CURRENT_VERSION + " is the latest version"), "message: " + calls.message[0].msg);
       assert(calls.confirm.length === 0, "unexpected install prompt");
     } finally { await p.close(); }
   });
@@ -186,14 +195,15 @@ async function waitDownload(namePart, timeout = 15000) {
     const p = await browser.newPage();
     p.on("pageerror", (e) => console.log("  [pageerror]", e.message));
     await p.setUserAgent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
-    await p.evaluateOnNewDocument((sc) => {
+    await p.evaluateOnNewDocument((cfg) => {
+      const sc = cfg.sc;
       const calls = { confirm: [], message: [], opened: [], fetches: 0, fetchUrls: [] };
       window.__androidCalls = calls;
       window.fetch = async (url) => {
         calls.fetches++;
         calls.fetchUrls.push(String(url));
         if (sc === "error") throw new Error("mock offline");
-        const version = sc === "newer" ? "0.4.0" : "0.3.1";
+        const version = sc === "newer" ? cfg.newer : cfg.current;
         return { ok: true, json: async () => ({ version, notes: "", pub_date: "", platforms: {} }) };
       };
       window.__TAURI__ = {
@@ -204,7 +214,7 @@ async function waitDownload(namePart, timeout = 15000) {
         opener: { openUrl: async (url) => { calls.opened.push(url); } },
         process: { relaunch: async () => {} },
       };
-    }, scenario);
+    }, { sc: scenario, current: CURRENT_VERSION, newer: NEWER_VERSION });
     await p.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
     return p;
   }
@@ -217,9 +227,9 @@ async function waitDownload(namePart, timeout = 15000) {
       const calls = await p.evaluate(() => window.__androidCalls);
       assert(calls.fetchUrls[0] === "https://github.com/appcules/toolcrate/releases/latest/download/latest.json", "fetch URL: " + calls.fetchUrls[0]);
       assert(calls.confirm.length === 1, "confirm calls: " + calls.confirm.length);
-      assert(calls.confirm[0].msg.includes("ToolCrate 0.4.0 is available (you have 0.3.1)"), "prompt: " + calls.confirm[0].msg);
+      assert(calls.confirm[0].msg.includes("ToolCrate " + NEWER_VERSION + " is available (you have " + CURRENT_VERSION + ")"), "prompt: " + calls.confirm[0].msg);
       assert(calls.confirm[0].msg.includes("Download it now?"), "prompt: " + calls.confirm[0].msg);
-      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/latest/download/ToolCrate_0.4.0_android.apk", "opened: " + calls.opened[0]);
+      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/latest/download/ToolCrate_" + NEWER_VERSION + "_android.apk", "opened: " + calls.opened[0]);
       const s = await p.$eval("#updateStatus", (e) => e.textContent);
       assert(s.includes("Download started in your browser"), "status: " + s);
     } finally { await p.close(); }
@@ -231,7 +241,7 @@ async function waitDownload(namePart, timeout = 15000) {
       await p.waitForFunction(() => window.__androidCalls.message.length > 0);
       const calls = await p.evaluate(() => window.__androidCalls);
       assert(calls.message[0].msg.includes("You're up to date"), "message: " + calls.message[0].msg);
-      assert(calls.message[0].msg.includes("0.3.1 is the latest version"), "message: " + calls.message[0].msg);
+      assert(calls.message[0].msg.includes(CURRENT_VERSION + " is the latest version"), "message: " + calls.message[0].msg);
       assert(calls.confirm.length === 0, "unexpected download prompt");
       assert(calls.opened.length === 0, "unexpected browser open: " + calls.opened);
     } finally { await p.close(); }
