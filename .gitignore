@@ -7,3 +7,4 @@ tests/downloads/
 # Android signing + build logs (local only)
 keystore.properties
 *.log
+node_modules
