@@ -80,9 +80,9 @@ async function waitDownload(namePart, timeout = 15000) {
 
   // ---------- shell ----------
   await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
-  await t("home renders all 28 tool cards", async () => {
+  await t("home renders all 29 tool cards", async () => {
     const n = await page.$$eval(".card", (els) => els.length);
-    assert(n === 28, "cards=" + n);
+    assert(n === 29, "cards=" + n);
   });
   await t("search filters cards", async () => {
     await page.type("#search", "merge");
@@ -371,6 +371,108 @@ async function waitDownload(namePart, timeout = 15000) {
     const f = await waitDownload("photo1-filtered.png");
     const { data, info } = await sharp(f).raw().toBuffer({ resolveWithObject: true });
     assert(data[0] === data[1] && data[1] === data[2], "pixel=" + data[0] + "," + data[1] + "," + data[2] + " info=" + JSON.stringify(info));
+  });
+
+  // ---------- HEIC to JPG (Issue #3) ----------
+  // Headless Chrome cannot decode HEIC natively, so every case below
+  // exercises the Tier-2 WASM fallback (vendored heic2any/libheif) — the
+  // native Tier-1 path is Safari-only and is covered by code review.
+  function clearDownloads() { fs.readdirSync(DL).forEach((f) => fs.rmSync(path.join(DL, f), { force: true })); }
+  async function waitBatchDone() {
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .heic-progress");
+      return el && (el.textContent.startsWith("Done") || el.textContent.startsWith("Cancelled"));
+    }, { timeout: 90000 });
+  }
+  async function clickDownloadNamed(part) {
+    const links = await page.$$("#toolBody a.dl");
+    for (const l of links) {
+      const txt = await l.evaluate((e) => e.textContent);
+      if (txt.includes(part)) { await l.click(); return; }
+    }
+    throw new Error("download link not found: " + part);
+  }
+  function hasExifSegment(buf) {
+    for (let i = 0; i + 6 <= buf.length; i++) {
+      if (buf[i] === 0x45 && buf[i + 1] === 0x78 && buf[i + 2] === 0x69 && buf[i + 3] === 0x66 && buf[i + 4] === 0 && buf[i + 5] === 0) return true;
+    }
+    return false;
+  }
+
+  await gotoTool("heic-to-jpg");
+  let heicJpgPath = null;
+  await t("HEIC→JPG: single HEIC converts to a 320x240 JPEG", async () => {
+    await upload([path.join(DATA, "photo.heic")]); // 320x240 gradient, EXIF Orientation=1
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    clearDownloads();
+    await clickDownload();
+    heicJpgPath = await waitDownload("photo.jpg");
+    const buf = fs.readFileSync(heicJpgPath);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+    const meta = await sharp(heicJpgPath).metadata();
+    assert(meta.format === "jpeg" && meta.width === 320 && meta.height === 240, "dims=" + meta.width + "x" + meta.height + " fmt=" + meta.format);
+  });
+  await t("HEIC→JPG: Keep-details ON preserves EXIF (DateTimeOriginal survives)", async () => {
+    assert(heicJpgPath, "needs the converted file from the previous test");
+    const buf = fs.readFileSync(heicJpgPath);
+    assert(hasExifSegment(buf), "no Exif APP1 segment in output");
+    assert(buf.includes(Buffer.from("2024:03:15 10:30:00", "ascii")), "DateTimeOriginal not in output EXIF");
+  });
+  await t("HEIC→JPG: Keep-details OFF strips EXIF", async () => {
+    await page.$eval("#toolBody .heic-keep", (e) => { e.checked = false; });
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("photo.jpg");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+    assert(!hasExifSegment(buf), "Exif segment present despite Keep-details OFF");
+    assert(!buf.includes(Buffer.from("2024:03:15 10:30:00", "ascii")), "EXIF datetime leaked despite Keep-details OFF");
+  });
+
+  await gotoTool("heic-to-jpg");
+  await t("HEIC→JPG: EXIF Orientation=6 photo comes out upright (240x320)", async () => {
+    await upload([path.join(DATA, "photo-rotated.heic")]); // stored 320x240, Orientation=6
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("photo-rotated.jpg");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 240 && meta.height === 320, "dims=" + meta.width + "x" + meta.height + " (expected swapped)");
+  });
+
+  await gotoTool("heic-to-jpg");
+  await t("HEIC→JPG: batch of 3 converts all, ZIP holds 3 JPGs (collision suffixes)", async () => {
+    const p = path.join(DATA, "photo.heic");
+    await upload([p, p, p]);
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    const body = await page.$eval("#toolBody .heic-progress", (e) => e.textContent);
+    assert(body.includes("3 converted"), "progress: " + body);
+    clearDownloads();
+    await clickDownloadNamed(".zip");
+    const f = await waitDownload("heic-to-jpg.zip");
+    const zip = await JSZip.loadAsync(fs.readFileSync(f));
+    const names = Object.keys(zip.files).filter((x) => x.endsWith(".jpg")).sort();
+    assert(names.length === 3, "zip jpgs: " + names);
+    assert(names.includes("photo.jpg") && names.includes("photo-1.jpg") && names.includes("photo-2.jpg"), "zip names: " + names);
+    const first = await zip.file("photo.jpg").async("nodebuffer");
+    assert(first[0] === 0xff && first[1] === 0xd8, "zip entry not a JPEG");
+  });
+
+  await gotoTool("heic-to-jpg");
+  await t("HEIC→JPG: corrupt file errors per-file and does not abort the batch", async () => {
+    await upload([path.join(DATA, "corrupt.heic"), path.join(DATA, "photo.heic")]);
+    await clickBtn("Convert all");
+    await waitBatchDone();
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(body.includes("1 converted") && body.includes("1 failed"), "summary missing: " + body.replace(/\s+/g, " ").slice(0, 300));
+    assert(body.includes("corrupt.heic"), "corrupt file not named in results");
+    const links = await page.$$eval("#toolBody a.dl", (els) => els.map((e) => e.textContent));
+    assert(links.some((x) => x.includes("photo.jpg")), "good file produced no download: " + links);
   });
 
   await browser.close();

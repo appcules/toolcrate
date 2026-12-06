@@ -57,10 +57,11 @@ npm run tauri ios build       # once Apple Developer enrollment is complete
 The Android project lives in `src-tauri/gen/android/` and the shared entry
 point is `src-tauri/src/lib.rs`.
 
-## What's inside (v0.2.0 — 28 tools)
+## What's inside (29 tools)
 
 - **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF
-- **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters
+- **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters,
+  HEIC to JPG (bulk, keeps EXIF photo details)
 - **Data** — JSON Formatter, JSON Minifier, CSV→JSON, JSON→CSV, Base64,
   URL codec, Hash Generator (SHA-1/256/384/512), Diff Checker
 - **Text** — Word Counter, Case Converter, Password Generator, UUID Generator,
@@ -69,7 +70,10 @@ point is `src-tauri/src/lib.rs`.
   Percentage Calculator
 
 Libraries (all vendored in `vendor/`, no CDN): pdf-lib (MIT), JSZip (MIT),
-qrcode-generator (MIT).
+qrcode-generator (MIT), and — loaded lazily, only by the HEIC to JPG tool —
+heic2any (MIT) with its bundled libheif decoder (LGPL-3.0, shipped
+unmodified as a separate file; see `vendor/NOTICE-heic.md` and
+`vendor/LICENSE-libheif.txt`).
 
 ## Community: bugs, feature requests, discussion
 
@@ -97,4 +101,4 @@ can generate new tools as drop-in modules.
 - Part 2: AI tool-builder ("describe a tool, get a tool") with a lint/sandbox
   pass that rejects network calls in generated code.
 - More tools: PDF→images, OCR (tesseract.js WASM), audio trim (ffmpeg.wasm),
-  background removal (local model), HEIC conversion.
+  background removal (local model).
