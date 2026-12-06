@@ -1,0 +1,106 @@
+# Design: Wildlife & Bird Finder (Issue #15)
+
+Status: **Draft for Anand's approval — design only, nothing built.**
+Requested: Dec 6, 2026, from the ToolCrate user group (via Anand):
+"Searching for content in images. Ex images of tanagers." Anand
+decided the same day: this is a **separate, dedicated wildlife/bird
+detection tool** — not a mode of a general image search, and not
+free-text (CLIP/BYOK) search. It is tag-then-search with a local
+specialist classifier.
+
+## 1. What the tool does
+
+1. The user picks a folder of photos (birding trips, camera dumps,
+   camera-trap folders).
+2. On first use, the tool offers a one-time **model pack download**
+   (explicit opt-in — see §4). Nothing is downloaded silently, ever.
+3. The tool scans the folder: every photo is classified locally and
+   tagged with its top species matches + confidence scores. Tags are
+   cached (IndexedDB, keyed by file fingerprint), so reopening a
+   folder is instant and rescans only touch new/changed files.
+4. The user filters by species name ("tanager" matches Scarlet,
+   Summer, Western…), sets a confidence floor, browses the matching
+   thumbnails, opens a photo to see its top-5 tags, and can export
+   the matching set (copies or a ZIP, reusing the existing JSZip
+   plumbing).
+
+Honest scope statement the UI must carry: the tool finds **only the
+species its model knows** (a fixed label set, listed in the UI). It
+is not a general "find anything" search — that is the CLIP/BYOK
+feature's territory, a different tool if it ever ships.
+
+## 2. Engine
+
+- **ONNX Runtime Web** (WASM, WebGPU where available) running a
+  small image classifier in a Web Worker, so scanning never freezes
+  the UI. Inference runs on downscaled center-crops (the model's
+  input size, ~224–256 px), never on full-resolution originals.
+- Expected speed: ~0.2–2 s per photo depending on device; a
+  500-photo trip folder is a few minutes on a laptop, slower on a
+  phone — the scan UI shows progress, an ETA, and Cancel, and it is
+  resumable because tags persist.
+- The runtime + model ship as a **downloaded pack**, not in the app
+  bundle: the other 32 tools keep ToolCrate's small, no-network
+  promise untouched. The pack downloads from a pinned URL with a
+  **SHA-256 integrity check** before first use, then works fully
+  offline forever.
+
+## 3. Model options
+
+| Option | Coverage | Size | License | Verdict |
+|---|---|---|---|---|
+| ⭐ Bird classifier trained on iNaturalist CC data (ONNX) | ~300 bird species, tanagers incl. | ~5–30 MB | CC-trained weights, commercially usable | **Recommended for v1** — legally clean, small, proven shape (MobileNet/EfficientNet heads run well in WASM) |
+| NABirds fine-tune (EfficientNet, 555 NA species, ~87% top-1) | Best NA bird accuracy | ~30–70 MB | **Non-commercial** (NABirds terms) | Rejected unless the license question is resolved — ToolCrate is an Appcules product |
+| SpeciesNet (Google) + MegaDetector | ~2,500 wildlife categories | Python/PyTorch stack | Apache-2.0 | Not webview-viable in v1; revisit if an ONNX port proves out (Phase 2 candidate for a broader wildlife pack) |
+| BirdNET (Cornell) | 6,500 bird species **by sound** | ~20–47 MB | Apache-2.0 | Different input (audio clips, not photos) — a possible later "sounds" mode, not this tool |
+
+Phase 0 is a bake-off, not a guess: take 2–3 candidate ONNX bird
+classifiers, run them against a golden set (tanager photos plus the
+classic confusables — orioles, cardinals, other red/yellow songbirds,
+plus non-bird negatives), and pick on measured top-5 accuracy,
+size, license, and Android-webview speed. No model ships on a
+datasheet claim.
+
+## 4. Network & privacy posture
+
+This tool is ToolCrate's second deliberate exception shape (after
+the MCP server's local-only rule): **the only network traffic is
+the one-time pack download, after the user taps "Download model"**
+on a screen that says what is fetched, from where, and how big it
+is. Scanning, tags, and photos never leave the device. The Tauri
+shell's CSP gains exactly one pinned host for the pack download;
+the web build fetches from the same pinned URL.
+
+## 5. Surfaces
+
+- **GUI: v1's only surface.** A folder-index tool does not fit the
+  one-file-in/one-file-out CLI contract, and Node-side ONNX would
+  add a large platform-specific native binary to the CLI zip.
+  Proposal: register the tool **GUI-only** and record an explicit
+  exemption in the conformance suite (a `guiOnly: true` marker the
+  lint requires a reason string for), rather than faking a CLI.
+  CLI/MCP support is a Phase 3 revisit once the tag format settles
+  (a `wildlife-finder --tags folder` export is plausible).
+- Category: **Images** (with an "AI model" badge), not a new
+  top-level category for one tool.
+
+## 6. Phasing
+
+- **Phase 0** — model bake-off + license verification (no user code).
+- **Phase 1** — the tool: pack download + integrity check, folder
+  scan with progress/cancel, tag cache, filter UI, export matches.
+- **Phase 2** — additional packs if demand shows up (broader
+  wildlife; BirdNET audio mode as a sibling tool).
+- **Phase 3** — CLI/MCP tag export/search, if the tag format has
+  proven stable.
+
+## 7. Decisions needed from Anand
+
+1. **Model license stance** — ⭐ ship the commercially clean
+   iNaturalist-CC bird model in v1; treat NABirds as off-limits
+   unless its terms are cleared.
+2. **Pack hosting** — ⭐ GitHub release assets on the toolcrate repo
+   (a dedicated `models` release), pinned URL + SHA-256 in the app.
+3. **Placement** — ⭐ Images category with an "AI model" badge.
+4. **GUI-only v1** — ⭐ with the conformance exemption recorded;
+   CLI parity deferred to Phase 3.
