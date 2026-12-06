@@ -63,6 +63,6 @@ zip.file("toolcrate.cmd", LAUNCHER_CMD);
 const outDir = path.join(ROOT, "dist");
 fs.mkdirSync(outDir, { recursive: true });
 const out = path.join(outDir, "toolcrate-cli-" + version + ".zip");
-const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 9 } });
+const bytes = await zip.generateAsync({ type: "nodebuffer", platform: "UNIX", compression: "DEFLATE", compressionOptions: { level: 9 } });
 fs.writeFileSync(out, bytes);
 console.log(out + "  (" + bytes.length + " bytes, " + Object.keys(zip.files).length + " entries)");
