@@ -8,3 +8,12 @@ tests/downloads/
 keystore.properties
 *.log
 node_modules
+
+# Training pipeline (feature/wildlife-train) — data and outputs are not
+# committed. Scripts + docs in training/ ARE committed; the photos,
+# metadata, SQLite working files, checkpoints, and ONNX exports are not.
+training/data/
+training/output/
+training/runs/
+training/*.onnx
+__pycache__/
