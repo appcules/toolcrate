@@ -21,6 +21,15 @@ a GitHub release asset with a pinned URL + SHA-256 (design doc §7.2).
 
 ## End to end
 
+Run it on Google Colab (free tier, chosen Dec 6, 2026 — $0, T4 GPU):
+open `training/ToolCrate_Wildlife_Train.ipynb` in Colab and Run All.
+It mounts Drive for all persistence, clones this branch, and walks
+the same steps below, with resume after disconnects (`--resume` for
+the data build, `--resume-from` for training). From Dec 12 there is
+also a gaming laptop with an Nvidia GPU in the US — same scripts,
+plain Python, no Colab or Drive needed (see the notebook's last
+section).
+
 ```bash
 cd toolcrate
 python3 training/build_dataset.py --self-test   # logic checks, no network
@@ -67,23 +76,42 @@ re-"fixes" them:
 - The metadata files are **tab-separated**, not comma-separated. The
   script sniffs the delimiter from the header.
 
-## GPU options — the one decision still needed
+## GPU options — Colab chosen (free tier)
 
-The data pull runs anywhere (this VM included). Training needs a GPU
-— this VM has none, so training was deliberately **not** run here.
-Pick one:
+Training needs a GPU — this VM has none, so training was deliberately
+**not** run here. Anand chose Google Colab free tier on Dec 6, 2026
+(see `training/ToolCrate_Wildlife_Train.ipynb`). From Dec 12, 2026
+there is also a gaming laptop with an Nvidia GPU in the US — the same
+scripts run there as plain Python, no Colab or Drive needed, just
+Python 3.10+ + PyTorch with CUDA, ~15 GB free, and a checkout of this
+branch.
 
 | Venue | Cost | Notes |
 |---|---|---|
-| Rented GPU, A10/L4 class (Lambda, RunPod, Vast.ai, …) | ~$5–30 total across several runs | Fastest. Needs an account + payment method on the chosen vendor — **this is the decision Anand needs to make: which vendor / whose account** |
-| Google Colab free tier | $0 | Slower (T4, session limits); fine for a first smoke run, painful for iteration |
-| Local machine with a GPU | $0 | Only if someone has one handy |
+| Google Colab free tier | $0 | **Chosen.** Slower (T4, session limits ~12 h max + idle timeouts); the notebook + `--resume` / `--resume-from` are built for that — see below |
+| Gaming laptop, Nvidia GPU (US, from Dec 12) | $0 | Same scripts, local run; checkpoints in `training/output/` |
+| Rented GPU, A10/L4 class (Lambda, RunPod, Vast.ai, …) | ~$5–30 total across several runs | Fastest. Needs an account + payment method on the chosen vendor |
 
 Whichever venue: it needs Python 3.10+, `pip install -r
 training/requirements.txt`, the `training/` directory, and the
 `training/data/` output of step 1 (or re-run step 1 there — it needs
 ~15 GB free: ~4.5 GB metadata + ~3–10 GB photos + SQLite working
 files). No cloud credentials are needed for the data itself.
+
+### Surviving a disconnect (Colab)
+
+- **Data build:** `--resume` reuses the existing
+  `observations.sqlite` candidates table + `species_list.csv` and
+  skips the metadata re-scan; photo downloads already skip files
+  listed in `manifest.csv`. If the disconnect happened before the
+  candidate scan finished, the metadata pass runs again (the metadata
+  files themselves are never re-downloaded).
+- **Training:** `train.py` writes `last.pt` to the out-dir after every
+  epoch; `--resume-from <out-dir>/last.pt` restores weights +
+  completed epochs (the optimizer restarts for the remaining epochs).
+- **Everything on Drive:** the notebook keeps the dataset, outputs
+  and pack under `MyDrive/toolcrate-wildlife/` — nothing important
+  lives only in the session disk.
 
 ## The license gate, restated (do not weaken it)
 
@@ -96,8 +124,9 @@ ship with the model pack. Never train on a manifest that was not
 produced by this script, and never hand-edit a license value in it.
 
 The golden test set (`phase0-assets/golden/`, 50 images) is
-**evaluation-only — never training data**. It is not in
-`training/data/` and no script here reads it except `evaluate.py`.
+**evaluation-only — never training data**. It is committed to the
+`feature/wildlife-train` branch so a fresh clone (e.g. in Colab) can
+evaluate; no script here reads it except `evaluate.py`.
 
 ## Pack-size honesty
 
@@ -120,6 +149,10 @@ do not silently ship an over-budget pack.
   only CC0 / CC BY / public-domain files are accepted.
 - `build_dataset.py --species-file list.txt` — override the top-300
   ranking with an explicit species list (one slug per line).
+- `build_dataset.py --resume` — resume an interrupted data build
+  (reuses the candidates table + species list; see above).
+- `train.py --resume-from <out-dir>/last.pt` — resume training from
+  the last completed epoch.
 - `train.py --arch mobilenetv3_large_100` — smaller model, fits the
   pack budget (see above).
 - `train.py --dry-run` / `evaluate.py --dry-run` — validate inputs

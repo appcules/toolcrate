@@ -49,6 +49,14 @@ for v1, a full automated Commons sweep is out of scope.
 Only the Python standard library is used, so this script runs on any
 machine with Python 3.10+. No download happens under --dry-run or
 --self-test.
+
+Resume: --resume reuses an existing observations.sqlite candidates
+table + species_list.csv instead of re-streaming the metadata files,
+and photo downloads already skip files listed in manifest.csv — so a
+run interrupted by a Colab disconnect picks up where it left off
+instead of starting over. (If the interruption happened before the
+candidate scan finished, there is no resumable state yet and the
+metadata pass runs again.)
 """
 
 import argparse
@@ -525,6 +533,31 @@ def load_manifest(manifest_path):
     return rows
 
 
+def candidates_ready(db_path):
+    """True when the DB already holds a populated candidates table —
+    i.e. a previous run got through the metadata scan, so --resume can
+    skip re-streaming observations.csv.gz + photos.csv.gz."""
+    if not os.path.exists(db_path):
+        return False
+    try:
+        conn = sqlite3.connect(db_path)
+        n = conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
+        conn.close()
+        return n > 0
+    except sqlite3.Error:
+        return False
+
+
+def load_species_list(path):
+    """[(slug, usable_count)] from a species_list.csv written by an
+    earlier run."""
+    selected = []
+    with open(path, newline="", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            selected.append((row["species"], int(row["usable_photos"])))
+    return selected
+
+
 def write_species_list(path, selected, aves_taxa):
     with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
@@ -859,6 +892,12 @@ def build_parser():
                         "no photo downloads")
     p.add_argument("--skip-download", action="store_true",
                    help="alias for --metadata-only")
+    p.add_argument("--resume", action="store_true",
+                   help="resume an interrupted run: reuse the existing "
+                        "observations.sqlite candidates table + "
+                        "species_list.csv instead of re-streaming the "
+                        "metadata; photo downloads already skip files "
+                        "listed in manifest.csv")
     p.add_argument("--dry-run", action="store_true",
                    help="print the plan and exit; downloads nothing")
     p.add_argument("--self-test", action="store_true",
@@ -893,10 +932,21 @@ def main(argv=None):
     aves_taxa = load_taxa(paths["taxa.csv.gz"])
     observers = load_observers(paths["observers.csv.gz"])
     db_path = os.path.join(data_dir, "observations.sqlite")
-    stage_observations(paths["observations.csv.gz"], aves_taxa, db_path)
-    counts = count_candidates(paths["photos.csv.gz"], aves_taxa, db_path)
-    selected = select_species(counts, args.max_species,
-                              args.min_per_species, args.species_file)
+    species_list_path = os.path.join(data_dir, "species_list.csv")
+    if args.resume and candidates_ready(db_path) and \
+            os.path.exists(species_list_path):
+        print("resume: reusing staged candidates + species list "
+              "(skipping the metadata re-scan)")
+        selected = load_species_list(species_list_path)
+    else:
+        if args.resume:
+            print("resume: no resumable state found (need a populated "
+                  "candidates table + species_list.csv) — running the "
+                  "full metadata pass")
+        stage_observations(paths["observations.csv.gz"], aves_taxa, db_path)
+        counts = count_candidates(paths["photos.csv.gz"], aves_taxa, db_path)
+        selected = select_species(counts, args.max_species,
+                                  args.min_per_species, args.species_file)
     if not selected:
         print("ERROR: no species selected — check the filters/counts above")
         return 1

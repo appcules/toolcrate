@@ -32,6 +32,14 @@ Usage (GPU machine):
       --data-root training/data --out-dir training/output
   # then: python3 training/evaluate.py --onnx training/output/model_int8.onnx
 
+Resume after an interrupted run (e.g. a Colab disconnect): the
+script writes a per-epoch checkpoint to <out-dir>/last.pt, and
+--resume-from <checkpoint> restores the weights + completed epochs
+(the optimizer restarts for the remaining epochs).
+  python3 training/train.py --manifest training/data/manifest.csv \\
+      --data-root training/data --out-dir training/output \\
+      --resume-from training/output/last.pt
+
 CPU smoke test on this VM (no torch needed):
   python3 training/train.py --dry-run --manifest training/data/manifest.csv
 """
@@ -93,6 +101,11 @@ def build_parser():
                    help="cuda | cpu | auto (default: auto)")
     p.add_argument("--no-quantize", action="store_true",
                    help="skip the INT8 export")
+    p.add_argument("--resume-from",
+                   help="resume training from a per-epoch checkpoint "
+                        "(<out-dir>/last.pt): model weights + completed "
+                        "epochs are restored; the optimizer restarts for "
+                        "the remaining epochs")
     p.add_argument("--dry-run", action="store_true",
                    help="validate the manifest and print the plan; "
                         "trains nothing, imports no torch")
@@ -174,13 +187,31 @@ def dry_run(args):
     print("  regularisation: mixup alpha %g, cutmix alpha %g, "
           "label smoothing %g"
           % (args.mixup_alpha, args.cutmix_alpha, args.label_smoothing))
-    print("  outputs:  %s/{best.pt, model_fp32.onnx, model_int8.onnx, "
+    print("  outputs:  %s/{best.pt, last.pt (per-epoch checkpoint), "
+          "model_fp32.onnx, model_int8.onnx, "
           "labels.json, train_meta.json}" % args.out_dir)
     if missing:
         print("WARNING: %d manifest rows have no file on disk — "
               "re-run build_dataset.py or check --data-root."
               % len(missing))
     return 0
+
+
+def resume_plan(ckpt_stage, ckpt_epoch, epochs_stage1):
+    """Decide what a --resume-from checkpoint still owes.
+
+    Returns (run_stage1_from_epoch, run_stage2_from_epoch), where None
+    means "skip that stage" and an int means "start that stage with
+    this many epochs already done". An unknown stage string falls back
+    to a full re-run (weights still restored).
+    """
+    if ckpt_stage == "2-full":
+        return None, ckpt_epoch
+    if ckpt_stage == "1-head":
+        if ckpt_epoch >= epochs_stage1:
+            return None, 0
+        return ckpt_epoch, 0
+    return 0, 0
 
 
 def run_training(args):
@@ -263,7 +294,22 @@ def run_training(args):
                 total += y.size(0)
         return correct1 / total, correct5 / total
 
-    def train_stage(epochs, lr, freeze_backbone, stage_name):
+    def save_last(stage_name, epoch_done, best):
+        """Per-epoch checkpoint so an interrupted run (e.g. a Colab
+        disconnect) loses at most one epoch. Best-effort: a failed
+        save warns instead of killing the run."""
+        try:
+            torch.save({"arch": args.arch, "num_classes": len(species),
+                        "species": species,
+                        "state_dict": model.state_dict(),
+                        "stage": stage_name, "epoch": epoch_done,
+                        "best_top1": best[0], "best_top5": best[1]},
+                       os.path.join(args.out_dir, "last.pt"))
+        except Exception as e:  # noqa: BLE001 — checkpointing is best-effort
+            print("WARNING: could not write last.pt (%s)" % e)
+
+    def train_stage(epochs, lr, freeze_backbone, stage_name,
+                    start_epoch=0, best=(0.0, 0.0)):
         if freeze_backbone:
             for p in model.parameters():
                 p.requires_grad = False
@@ -277,12 +323,13 @@ def run_training(args):
             print("stage %s: full fine-tune" % stage_name)
         params = [p for p in model.parameters() if p.requires_grad]
         opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.05)
+        # Cosine schedule spans the epochs still to run (on a resume the
+        # optimizer/schedule restart for the remaining epochs).
         sched = torch.optim.lr_scheduler.CosineAnnealingLR(
-            opt, T_max=epochs * len(train_loader))
+            opt, T_max=(epochs - start_epoch) * len(train_loader))
         criterion = nn.CrossEntropyLoss(
             label_smoothing=args.label_smoothing if mixup is None else 0.0)
-        best = (0.0, 0.0)
-        for epoch in range(epochs):
+        for epoch in range(start_epoch, epochs):
             model.train()
             for x, y in train_loader:
                 x, y = x.to(device), y.to(device)
@@ -297,13 +344,48 @@ def run_training(args):
             print("  [%s] epoch %d/%d  val top-1 %.3f  top-5 %.3f"
                   % (stage_name, epoch + 1, epochs, top1, top5))
             best = max(best, (top1, top5))
+            save_last(stage_name, epoch + 1, best)
         return best
 
     os.makedirs(args.out_dir, exist_ok=True)
-    _stage1_best = train_stage(args.epochs_stage1, args.lr_stage1,
-                              freeze_backbone=True, stage_name="1-head")
+    resume = None
+    if args.resume_from:
+        if not os.path.exists(args.resume_from):
+            raise SystemExit("ERROR: resume checkpoint not found: %s\n"
+                             "  Expected <out-dir>/last.pt from an earlier "
+                             "run." % args.resume_from)
+        ckpt = torch.load(args.resume_from, map_location=device,
+                          weights_only=False)
+        if ckpt.get("arch") != args.arch:
+            raise SystemExit("ERROR: checkpoint arch %r does not match "
+                             "--arch %r" % (ckpt.get("arch"), args.arch))
+        model.load_state_dict(ckpt["state_dict"])
+        resume = ckpt
+        print("resume: %s (stage %s, %d epoch(s) done, best val "
+              "top-1 %.3f top-5 %.3f)"
+              % (args.resume_from, ckpt.get("stage"),
+                 ckpt.get("epoch", 0), ckpt.get("best_top1", 0.0),
+                 ckpt.get("best_top5", 0.0)))
+    if resume is not None:
+        s1_from, s2_from = resume_plan(resume.get("stage"),
+                                       resume.get("epoch", 0),
+                                       args.epochs_stage1)
+        resume_best = (resume.get("best_top1", 0.0),
+                       resume.get("best_top5", 0.0))
+    else:
+        s1_from, s2_from, resume_best = 0, 0, (0.0, 0.0)
+    if s1_from is None:
+        print("resume: stage 1-head already complete, skipping")
+        s2_best_start = resume_best
+    else:
+        train_stage(args.epochs_stage1, args.lr_stage1,
+                    freeze_backbone=True, stage_name="1-head",
+                    start_epoch=s1_from,
+                    best=resume_best if resume is not None else (0.0, 0.0))
+        s2_best_start = (0.0, 0.0)
     best1, best5 = train_stage(args.epochs_stage2, args.lr_stage2,
-                               freeze_backbone=False, stage_name="2-full")
+                               freeze_backbone=False, stage_name="2-full",
+                               start_epoch=s2_from, best=s2_best_start)
     print("best val: top-1 %.3f  top-5 %.3f" % (best1, best5))
 
     ckpt = os.path.join(args.out_dir, "best.pt")
