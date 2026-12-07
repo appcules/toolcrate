@@ -93,9 +93,9 @@ is the one everyone ships). Practical position:
 
 - libheif ships as a **separate, unmodified** `.js`/`.wasm` file in
   `vendor/`, loaded dynamically at runtime — it is not linked into or
-  mixed with ToolCrate's MIT code, and its license + notice ship in
+  mixed with ToolCrate's BSL-licensed code, and its license + notice ship in
   `vendor/LICENSE-libheif.txt`. This is the standard LGPL posture for a
-  web bundle and does not change ToolCrate's own MIT license.
+  web bundle and does not change ToolCrate's own BSL 1.1 license (MIT before v0.5.0).
 - Alternatives considered and rejected for v1:
   - *Native-only* — the tool would simply not work for Windows/Android
     users, who are most of the people asking.

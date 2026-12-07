@@ -102,3 +102,14 @@ can generate new tools as drop-in modules.
   pass that rejects network calls in generated code.
 - More tools: PDF→images, OCR (tesseract.js WASM), audio trim (ffmpeg.wasm),
   background removal (local model).
+
+## License
+
+ToolCrate is source-available under the **Business Source License 1.1**
+(see `LICENSE`): the source is public and the app is free to use for your
+own purposes; it does not permit using ToolCrate to provide a competing
+file-toolbox product or service. Each version converts to GPL-3.0 four
+years after its first public release. It is not an Open Source license.
+
+Versions v0.4.0 and earlier remain under the MIT License. Third-party
+libraries vendored in `vendor/` keep their own licenses (see above).

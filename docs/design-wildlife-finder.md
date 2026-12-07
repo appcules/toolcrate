@@ -87,7 +87,7 @@ photos" but must not brand itself with iNaturalist's name
 ### 3.1 Why "make it open source" does not unlock NABirds
 
 Checked Dec 6, 2026. Open source and non-commercial are independent
-axes: ToolCrate is already MIT-licensed and public, and it is still
+axes: ToolCrate's source is public under BSL 1.1 (MIT before v0.5.0), and it is still
 an Appcules product. Cornell's terms define commercial use as any
 use by, or to assist the activities of, a for-profit entity —
 charging nothing for the app changes nothing — and they prohibit
