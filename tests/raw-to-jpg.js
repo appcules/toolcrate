@@ -16,6 +16,11 @@
 //    runs only when that file is present at ~/workspace/rawtest/
 //    (it is Rajiv's photo, not a repo fixture); otherwise it is skipped
 //    with a note, never faked.
+//  * The seven-format acceptance check — one CC0 sample per format from
+//    raw.pixls.us (NEF/CR2/CR3/RAF/ORF/RW2/PEF) at
+//    ~/workspace/rawtest/samples/<fmt>/ — preview + full per file, each
+//    skipped with a note when its sample is absent; provenance (camera,
+//    size, sha256) is in docs/design-raw-support.md §2.4.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -136,6 +141,144 @@ const ab = (buf) => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLe
     const mB = await sharp(path.join(dirB, "2026_Gujarat09545.jpg")).metadata();
     assert(mF.width === 2165 && mF.height === 1446, "CLI fast dims " + mF.width + "x" + mF.height);
     assert(mB.width === 4330 && mB.height === 2892, "CLI balanced dims " + mB.width + "x" + mB.height);
+  });
+
+  await t("core: detectRawFormat sniffs RW2 (magic 85) and ORF (magic RO/RS) headers", async () => {
+    const mk = (head) => Buffer.concat([Buffer.from(head), Buffer.from([8, 0, 0, 0]), Buffer.alloc(24)]);
+    assert(core.detectRawFormat(ab(mk([0x49, 0x49, 0x55, 0x00])), "x.rw2").format === "rw2", "rw2 detect");
+    assert(core.detectRawFormat(ab(mk([0x49, 0x49, 0x52, 0x4f])), "x.orf").format === "orf", "orf RO detect");
+    assert(core.detectRawFormat(ab(mk([0x49, 0x49, 0x52, 0x53])), "x.orf").format === "orf", "orf RS detect");
+    assert(core.detectRawFormat(ab(mk([0x49, 0x49, 0x2a, 0x00])), "x.nef").format === "nef", "plain TIFF still detects");
+  });
+
+  // Helpers to build minimal little-endian TIFFs in memory: header +
+  // one IFD with the given entries, blobs appended after the IFD.
+  // entry = [tag, type, count, value] (value: number = inline, Buffer = offset data).
+  function miniTiff(entries, blobs) {
+    const ifdSize = 2 + entries.length * 12 + 4;
+    let size = 8 + ifdSize;
+    const blobOffs = [];
+    for (const b of blobs) { blobOffs.push(size); size += b.length; }
+    const buf = Buffer.alloc(size);
+    buf.write("II", 0); buf.writeUInt16LE(42, 2); buf.writeUInt32LE(8, 4);
+    buf.writeUInt16LE(entries.length, 8);
+    let dataOff = 8 + ifdSize;
+    entries.forEach(([tag, type, count, value], i) => {
+      const e = 10 + i * 12;
+      buf.writeUInt16LE(tag, e); buf.writeUInt16LE(type, e + 2); buf.writeUInt32LE(count, e + 4);
+      const typeSize = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1 }[type] || 4;
+      if (Buffer.isBuffer(value)) {
+        buf.writeUInt32LE(dataOff, e + 8);
+        value.copy(buf, dataOff); dataOff += value.length;
+      } else if (typeSize * count <= 4) {
+        if (type === 3) buf.writeUInt16LE(value, e + 8); else buf.writeUInt32LE(value, e + 8);
+      } else {
+        buf.writeUInt32LE(dataOff, e + 8);
+        for (let k = 0; k < count; k++) buf.writeUInt32LE(value[k], dataOff + k * 4);
+        dataOff += count * 4;
+      }
+    });
+    buf.writeUInt32LE(0, 8 + 2 + entries.length * 12);
+    blobs.forEach((b, i) => b.copy(buf, blobOffs[i]));
+    return { buf, blobOffs };
+  }
+
+  await t("core: preview extraction follows a multi-offset SubIFD array (Nikon NEF layout)", async () => {
+    const jpg = fs.readFileSync(path.join(DATA, "photo2.jpg"));
+    // SubIFD 1 (empty) and SubIFD 2 (513/514 -> the JPEG) live after IFD0;
+    // IFD0's 0x014a is a LONG array of both offsets, so the extractor
+    // must read the array, not the value field. Offsets are laid out by
+    // hand: IFD0 @8 (2+12+4=18B), array @26 (8B), SubIFD1 @34 (6B),
+    // SubIFD2 @40 (2+24+4=30B), JPEG @70.
+    const buf = Buffer.alloc(70 + jpg.length);
+    buf.write("II", 0); buf.writeUInt16LE(42, 2); buf.writeUInt32LE(8, 4);
+    buf.writeUInt16LE(1, 8);
+    buf.writeUInt16LE(0x014a, 10); buf.writeUInt16LE(4, 12); buf.writeUInt32LE(2, 14); buf.writeUInt32LE(26, 18);
+    buf.writeUInt32LE(0, 24); // IFD0 next = 0
+    buf.writeUInt32LE(34, 26); buf.writeUInt32LE(40, 30); // SubIFD array
+    buf.writeUInt16LE(0, 34); buf.writeUInt32LE(0, 36); // empty SubIFD1
+    buf.writeUInt16LE(2, 40);
+    buf.writeUInt16LE(0x0201, 42); buf.writeUInt16LE(4, 44); buf.writeUInt32LE(1, 46); buf.writeUInt32LE(70, 50);
+    buf.writeUInt16LE(0x0202, 54); buf.writeUInt16LE(4, 56); buf.writeUInt32LE(1, 58); buf.writeUInt32LE(jpg.length, 62);
+    buf.writeUInt32LE(0, 66); // SubIFD2 next = 0
+    jpg.copy(buf, 70);
+    const preview = core.extractEmbeddedPreview(ab(buf));
+    assert(preview && Buffer.from(preview).equals(jpg), "must return the SubIFD JPEG, got " + (preview && preview.length));
+  });
+
+  await t("core: preview extraction reads a CR2-style JPEG strip (tags 111/117), but not a DNG strip", async () => {
+    const jpg = fs.readFileSync(path.join(DATA, "photo2.jpg"));
+    // IFD0 @8 with 4 entries is 54 bytes, so the JPEG strip sits @62.
+    const buf2 = Buffer.alloc(62 + jpg.length);
+    buf2.write("II", 0); buf2.writeUInt16LE(42, 2); buf2.writeUInt32LE(8, 4);
+    buf2.writeUInt16LE(4, 8);
+    const ent = (i, tag, type, val) => {
+      const e = 10 + i * 12;
+      buf2.writeUInt16LE(tag, e); buf2.writeUInt16LE(type, e + 2); buf2.writeUInt32LE(1, e + 4); buf2.writeUInt32LE(val, e + 8);
+    };
+    ent(0, 0x0100, 4, 640); ent(1, 0x0101, 4, 480); ent(2, 0x0111, 4, 62); ent(3, 0x0117, 4, jpg.length);
+    buf2.writeUInt32LE(0, 58);
+    jpg.copy(buf2, 62);
+    const preview = core.extractEmbeddedPreview(ab(buf2));
+    assert(preview && Buffer.from(preview).equals(jpg), "strip JPEG must be the preview, got " + (preview && preview.length));
+    // Same layout plus a DNGVersion tag (0xC61A): the strip is RAW data,
+    // not a preview — extraction must return null. (5 entries: IFD0 is
+    // 66 bytes, so the strip sits @74 here.)
+    const { buf: bufDng } = miniTiff([
+      [0x0100, 4, 1, 640], [0x0101, 4, 1, 480],
+      [0x0111, 4, 1, 74], [0x0117, 4, 1, jpg.length], [0xc61a, 3, 1, 1],
+    ], [jpg]);
+    assert(core.extractEmbeddedPreview(ab(bufDng)) === null, "DNG strip must not be returned as a preview");
+  });
+
+  await t("core: preview extraction reads a RAF header offset/length (Fujifilm layout)", async () => {
+    const jpg = fs.readFileSync(path.join(DATA, "photo2.jpg"));
+    const buf = Buffer.alloc(128 + jpg.length);
+    buf.write("FUJIFILMCCD-RAW ", 0);
+    buf.writeUInt32BE(128, 84); buf.writeUInt32BE(jpg.length, 88);
+    jpg.copy(buf, 128);
+    const preview = core.extractEmbeddedPreview(ab(buf));
+    assert(preview && Buffer.from(preview).equals(jpg), "must return the RAF header JPEG, got " + (preview && preview.length));
+  });
+
+  await t("acceptance: CC0 samples for NEF/CR2/CR3/RAF/ORF/RW2/PEF — preview + full (skipped if absent)", async () => {
+    // Provenance: raw.pixls.us (CC0), ~/workspace/rawtest/samples/<fmt>/;
+    // see docs/design-raw-support.md §2.4 for camera, size and sha256.
+    const SAMPLES = [
+      { fmt: "nef", file: "Nikon - D750 - 12bit 12bit compressed (Lossy (type 2)) (3:2).NEF", preview: [6016, 4016], full: [6032, 4032] },
+      { fmt: "cr2", file: "Canon - EOS 6D - RAW.CR2", preview: [5472, 3648], full: [5496, 3670] },
+      { fmt: "cr3", file: "Canon - EOS R - 3:2.CR3", preview: [4176, 2784], full: [4208, 2804] },
+      { fmt: "raf", file: "Fujifilm - X-S10 - 14bit 14bit compressed (3:2).RAF", preview: [4416, 2944], full: [6246, 4170] },
+      { fmt: "orf", file: "OM System - OM-1 - 16bit (4:3).ORF", preview: [3200, 2400], full: [5220, 3912] },
+      { fmt: "rw2", file: "Panasonic - DC-G9 - 4:3.RW2", preview: [1920, 1440], full: [5220, 3912] },
+      { fmt: "pef", file: "Pentax - K-3 - 14bit (3:2).PEF", preview: [6016, 4000], full: [6040, 4032] },
+    ];
+    const base = path.join(os.homedir(), "workspace", "rawtest", "samples");
+    let ran = 0;
+    for (const s of SAMPLES) {
+      const real = path.join(base, s.fmt, s.file);
+      if (!fs.existsSync(real)) { console.log("  (skipped — " + s.fmt + " sample not present)"); continue; }
+      ran++;
+      const buf = fs.readFileSync(real);
+      const preview = core.extractEmbeddedPreview(ab(buf));
+      assert(preview && preview.length > 1024, s.fmt + ": no embedded preview extracted");
+      const m = await sharp(Buffer.from(preview)).metadata();
+      assert(m.width === s.preview[0] && m.height === s.preview[1],
+        s.fmt + " preview dims " + m.width + "x" + m.height + ", expected " + s.preview.join("x"));
+      const outName = path.basename(s.file).replace(/\.[^.]+$/, "") + ".jpg";
+      const dirP = tmp(), dirF = tmp();
+      const rP = run(["raw-to-jpg", real, "--mode", "preview", "--out-dir", dirP], { cwd: dirP });
+      assert(rP.status === 0, s.fmt + " preview exit " + rP.status + ": " + rP.stderr.slice(0, 300));
+      const mP = await sharp(path.join(dirP, outName)).metadata();
+      assert(mP.width === s.preview[0] && mP.height === s.preview[1],
+        s.fmt + " CLI preview dims " + mP.width + "x" + mP.height);
+      const rF = run(["raw-to-jpg", real, "--mode", "full", "--out-dir", dirF], { cwd: dirF });
+      assert(rF.status === 0, s.fmt + " full exit " + rF.status + ": " + rF.stderr.slice(0, 300));
+      const mF = await sharp(path.join(dirF, outName)).metadata();
+      assert(mF.width === s.full[0] && mF.height === s.full[1],
+        s.fmt + " CLI full dims " + mF.width + "x" + mF.height + ", expected " + s.full.join("x"));
+    }
+    if (!ran) console.log("  (skipped — no CC0 samples present)");
   });
 
   const failed = results.filter((r) => r[0] === "FAIL");

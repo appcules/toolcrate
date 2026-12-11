@@ -102,6 +102,39 @@ taken from datasheets.
   camera does not decode. Real camera DNGs should be unaffected,
   but no real Bayer DNG has been tested yet (§6).
 
+### 2.4 Seven CC0 samples: one per untested format (Dec 12, 2026)
+
+Sourced from [raw.pixls.us](https://raw.pixls.us/) (RawSamples
+archive), all **CC0 (Creative Commons Zero 1.0)** — the archive's
+per-file licence page was checked for each file, and every
+downloaded file's SHA-256 was verified against the checksum the
+archive lists for it. Files live **outside the repo** at
+`~/workspace/rawtest/samples/<fmt>/` (manifest with source URLs:
+`~/workspace/rawtest/samples/manifest.json`); nothing this size
+was added to `tests/`. Measured results for each file are in §7.5.
+
+| Format | Camera | raw.pixls.us id | File | Size (bytes) | SHA-256 |
+|---|---|---|---|---|---|
+| .nef | Nikon D750, 12-bit compressed Lossy (type 2) | 895 | `Nikon - D750 - 12bit 12bit compressed (Lossy (type 2)) (3:2).NEF` | 18,031,834 | `e4a3f85e014275fc0a47600a373af95ec850872a5f6cf87649bcaa42b77ef2e4` |
+| .cr2 | Canon EOS 6D, RAW | 799 | `Canon - EOS 6D - RAW.CR2` | 23,207,438 | `360842779d08fe4805b4a2fe4979f06fdc6da982c85c3acb181f25bcf4c9f536` |
+| .cr3 | Canon EOS R, 3:2 — shot in 1.6× crop, so the RAW is 4208×2804, not the full-frame 6720×4480 (§7.5) | 4664 | `Canon - EOS R - 3:2.CR3` | 7,997,663 | `90bbf397b592f9ce9799477df4affbdf0025578c07eac26f928696b0d40d5121` |
+| .raf | Fujifilm X-S10, 14-bit compressed, X-Trans | 4190 | `Fujifilm - X-S10 - 14bit 14bit compressed (3:2).RAF` | 18,675,216 | `9419d1408ebf850395e5dd563beb96309466546252caf541466034c9cb7e9724` |
+| .orf | OM System OM-1, 16-bit | 5283 | `OM System - OM-1 - 16bit (4:3).ORF` | 21,820,729 | `bf2eef6becc0851e48231617c3e2eac27a2cdb44c75b93035c561d837952c18b` |
+| .rw2 | Panasonic DC-G9, 4:3 | 2348 | `Panasonic - DC-G9 - 4:3.RW2` | 24,256,000 | `16282357ce0143ff7d36737f82074662db7aa0790ecd309196f406baf0f586a7` |
+| .pef | Pentax K-3, 14-bit | 1075 | `Pentax - K-3 - 14bit (3:2).PEF` | 31,417,805 | `abfb3907b53734b5f353e8de0c6173470c7aad07f9cecc10f723d222a49dec9a` |
+
+Running these seven files through the tool exposed four real bugs
+in the preview path, all fixed on this branch before the matrix in
+§6 was updated (§3.1, §7.5): (1) RW2/ORF were refused outright —
+their TIFF magic is 85 / "RO", not 42; (2) the SubIFD reader never
+followed a multi-offset SubIFD array, so the D750 NEF reported no
+preview at all; (3) CR2's full-size preview is its IFD0 strip, not
+a tag-513 JPEG, so preview returned a 160×120 thumbnail; (4) the
+RAF scan truncated the preview at the EXIF thumbnail's own FFD9
+and returned a corrupt blob. Before the fixes, RW2/ORF failed in
+every mode, RAF preview failed, NEF preview fell back to a
+half-size develop, and CR2 preview was 160×120.
+
 ## 3. Architecture
 
 ### 3.1 Fast path: TIFF-IFD preview extraction (no decoder)
@@ -110,23 +143,59 @@ Most camera RAWs are TIFF files with extra IFDs. The extractor
 (`ToolCores["raw-to-jpg"].extractEmbeddedPreview`, pure JS,
 shared by GUI and CLI) walks the TIFF structure:
 
-1. Read the TIFF header (II/MM, magic 42), walk IFD0.
+1. Read the TIFF header (II/MM, magic 42 — or the vendor variants
+   §3.1a), walk IFD0.
 2. Take IFD0's JPEGInterchangeFormat (tag 513) /
    JPEGInterchangeFormatLength (514) when the bytes form a valid
-   JPEG (starts `FFD8`, ends `FFD9` within the last 16 bytes).
-   IFD0 wins outright — it is the camera's preview.
-3. Otherwise take the largest valid embedded JPEG in any later
-   IFD — IFD1 thumbnails (including the small thumbnail when
-   that is all a file embeds) and SubIFDs (tag 0x014a).
-4. Otherwise, for non-TIFF containers only, scan for standalone
-   JPEG streams (`FFD8` … `FFD9`, ≥1 KB, largest wins). This is
-   the Fujifilm RAF path: RAF's preview is not referenced from a
-   TIFF IFD.
+   JPEG (starts `FFD8`, ends `FFD9` within the last 16 bytes, and
+   parses to an 8-bit frame header — §3.1b). IFD0 wins outright —
+   it is the camera's preview.
+3. Otherwise take the largest valid embedded JPEG among: a strip
+   (tags 111/117) that is itself a valid 8-bit JPEG — Canon CR2
+   stores its full-size preview as IFD0's strip (EOS 6D:
+   5472×3648), not via tags 513/514; any later IFD's 513/514
+   (IFD1 thumbnails and SubIFDs — Nikon NEF keeps its previews in
+   SubIFDs, D750: 6016×4016 and 1620×1080); and Panasonic RW2's
+   IFD0 tag 0x002E, a byte blob holding the preview JPEG (G9:
+   1920×1440).
+4. Otherwise, for Fujifilm RAF, read the header's big-endian u32s
+   at offset 84 (preview offset) and 88 (preview length) — X-S10:
+   4416×2944, 2,816,149 bytes.
+5. Otherwise scan for standalone JPEG streams (`FFD8` … `FFD9`,
+   ≥1 KB, largest valid wins). This is the Canon CR3 path (EOS R:
+   4176×2784 — CR3 *does* embed JPEG previews, contrary to the
+   first draft of this doc) and the Olympus/OM ORF path (OM-1:
+   3200×2400, in the maker-note area, not referenced from any
+   IFD). Every scan candidate must start `FFD8` + a real segment
+   marker and parse to an 8-bit frame header (§3.1b).
 
-Deliberate guard: the scan in step 4 never runs on TIFF files.
-A lossy DNG's JPEG-compressed RAW strip *is* a JPEG stream, and
-returning it as a "preview" would be wrong — full mode decodes
-that strip properly instead.
+### 3.1a TIFF magic variants
+
+The TIFF header's magic at offset 2 is 42 for ARW/NEF/CR2/DNG/
+PEF, but **85 (0x55) for Panasonic RW2** and **"RO" (0x4f52) /
+"RS" (0x5253) for Olympus/OM ORF**. The IFD layout after the
+header is standard TIFF in all three cases, so `detectRawFormat`,
+the IFD walk, and EXIF parsing all accept the three magics; the
+first version of this tool checked for 42 only and refused every
+RW2 and ORF with "Not a camera RAW file." `extractExif` trusts a
+variant magic only at offset 0 (the file's own header), never a
+stray byte sequence found mid-file.
+
+### 3.1b What counts as a valid JPEG here
+
+`jpegSofInfo` walks a candidate's segments by their declared
+lengths to its frame header (SOF0/1/2) and requires **8-bit
+precision**. That one check rejects three different kinds of
+non-preview: Canon CR2's RAW strip (a 14-bit lossless JPEG),
+sensor bytes that merely contain an `FFD8` pair (a 3.9 MB false
+run in the G9 RW2, dozens in RAF's compressed data), and a
+truncated JPEG (the RAF scan's old failure: it stopped at the
+EXIF thumbnail's own `FFD9` inside APP1, so the blob's APP1
+length runs past its end). DNGs are excluded from the strip rule
+and from the scan entirely: a lossy DNG's strip *is* an 8-bit
+JPEG, but it is the JPEG-compressed RAW data, not a preview —
+files carrying tag 0xC61A (DNGVersion) never take those paths,
+and the lossy-DNG fixture test pins that behaviour.
 
 Format sniffing (`detectRawFormat`) reads magic bytes, not the
 extension: TIFF header → tiff-based; `ftyp` + brand `crx` →
@@ -221,6 +290,16 @@ Orientation patched to 1 (`insertExifSegment`), and
 `--no-keep-details` strips it. The embedded preview's own EXIF
 is not trusted for orientation — the TIFF EXIF is the source
 of truth.
+
+Measured gap (Dec 12, 2026, §7.5 outputs): keep-details only
+survives when the file's TIFF block fits in one 64 KB JPEG APP1
+segment — `insertExifSegment` declines anything larger. It kept
+EXIF for the CR3 and RAF samples, but **not** for NEF, CR2 or
+PEF, whose TIFF blocks (SubIFD JPEG references, maker notes)
+run past 64 KB. Orientation itself is still read correctly for
+all seven formats (RW2/ORF included, via the variant magics in
+§3.1a). Trimming the EXIF block to IFD0 + ExifIFD instead of
+dropping it is a separate fix, not done here — see §7.4.
 
 ### 3.5 Memory handling for 57–77 MB files
 
@@ -372,13 +451,13 @@ it as a promise.
 | Format | Container | Preview (embedded JPEG) | Preview fallback (§3.3) | Develop (Fast/Balanced/Full) | Notes |
 |---|---|---|---|---|---|
 | Sony **.arw** | TIFF | ✅ Tested — ILCE-1: 1616×1080 / 117,354 B; RX100 III: 1616×1080 / 607,280 B | Half-size develop (same code as DNG, untested on ARW itself — both tested ARWs have previews) | ✅ Tested — ILCE-1 full 8660×5784 + Fast/Balanced (§4.3); RX100 III full 5496×3672 (12-bit compressed) | The format this was built for. |
-| Nikon **.nef** | TIFF | Expected — same TIFF IFD mechanism as ARW | Half-size develop | Expected (LibRaw) | **No real NEF file tested yet.** |
-| Canon **.cr2** | TIFF | Expected — same TIFF IFD mechanism | Half-size develop | Expected (LibRaw) | **No real CR2 file tested yet.** |
-| Canon **.cr3** | HEIF (`ftyp` brand `crx`) | ❌ None — no TIFF IFD and no JPEG stream; the preview is a HEIF image, not a JPEG | Half-size develop (expected — untested with a real CR3) | Expected (LibRaw) | Preview mode on CR3 always takes the develop fallback; it is never instant for CR3. |
-| Fujifilm **.raf** | Own header (`FUJIFILM`) + JPEG scan | Expected via JPEG-stream scan (§3.1 step 4) | Half-size develop (expected) | Expected (LibRaw, incl. X-Trans demosaic) | X-Trans uses a 6×6 CFA, not Bayer 2×2; LibRaw handles the demosaic, and the half-size shortcut is LibRaw's, not ours. **No real RAF tested yet.** |
-| Olympus/OM **.orf** | TIFF | Expected — same TIFF IFD mechanism | Half-size develop | Expected (LibRaw) | **No real ORF tested yet.** |
-| Panasonic **.rw2** | TIFF | Expected — same TIFF IFD mechanism | Half-size develop | Expected (LibRaw) | **No real RW2 tested yet.** |
-| Pentax **.pef** | TIFF | Expected — same TIFF IFD mechanism | Half-size develop | Expected (LibRaw) | **No real PEF tested yet.** |
+| Nikon **.nef** | TIFF | ✅ Tested — D750: **6016×4016 / 981,911 B** (SubIFD JPEG; a second 1620×1080 / 751,668 B sits in another SubIFD) | Half-size develop (same code as DNG; untested on NEF itself — the D750 has a preview) | ✅ Tested — D750 full 6032×4032 (~9.9 s), Fast 1508×1008 (~2.8 s) (§7.5) | Needed a SubIFD-array fix (§2.4) before it worked at all. |
+| Canon **.cr2** | TIFF | ✅ Tested — EOS 6D: **5472×3648 / 1,150,522 B** (IFD0's strip, tags 111/117 — not a tag-513 JPEG; IFD1 holds only a 160×120 thumbnail) | Half-size develop (same code as DNG; untested on CR2 itself — the 6D has a preview) | ✅ Tested — 6D full 5496×3670 (~8.2 s), Fast 1374×918 (~2.7 s) (§7.5) | Needed the strip-preview fix (§2.4); before it, preview returned the 160×120 thumbnail. |
+| Canon **.cr3** | HEIF (`ftyp` brand `crx`) | ✅ Tested — EOS R: **4176×2784 / 901,052 B** embedded JPEG (found by validated scan; two smaller ones, 1620×1080 and 160×120, also present). The first draft of this doc said CR3 has no JPEG preview — wrong. | Half-size develop (same code as DNG; untested on CR3 itself — the EOS R has a preview) | ✅ Tested — EOS R full 4208×2804 (~4.6 s), Fast 1052×701 (~1.3 s) (§7.5) | The EOS R sample is a 1.6×-crop file (RAW track 4352×2850); no full-frame 30 MP CR3 tested yet. |
+| Fujifilm **.raf** | Own header (`FUJIFILM`) + header preview offset/length | ✅ Tested — X-S10: **4416×2944 / 2,816,149 B** (header u32s @84/88) | Half-size develop (same code as DNG; untested on RAF itself — the X-S10 has a preview) | ✅ Tested — X-S10 full 6246×4170, Fast 1562×1043 (§7.5). X-Trans demosaic is slow: **full takes ~42 s** in the CLI, ~5× a Bayer file of the same size. | Needed the header-offset fix (§2.4); the old blind scan returned a corrupt truncated blob and preview failed. |
+| Olympus/OM **.orf** | TIFF (magic "RO") | ✅ Tested — OM-1: **3200×2400 / 962,481 B** (validated scan; lives in the maker-note area, no IFD references it) | Half-size develop (same code as DNG; untested on ORF itself — the OM-1 has a preview) | ✅ Tested — OM-1 full 5220×3912 (~9.1 s), Fast 1305×978 (~2.6 s) (§7.5) | Needed the magic-42 fix (§2.4): before it, every mode failed with "Not a camera RAW file." |
+| Panasonic **.rw2** | TIFF (magic 85) | ✅ Tested — DC-G9: **1920×1440 / 707,148 B** (IFD0 tag 0x002E blob) | Half-size develop (same code as DNG; untested on RW2 itself — the G9 has a preview) | ✅ Tested — G9 full 5220×3912 (~9.2 s), Fast 1305×978 (~1.9 s) (§7.5) | Needed the magic-42 fix (§2.4): before it, every mode failed with "Not a camera RAW file." |
+| Pentax **.pef** | TIFF | ✅ Tested — K-3: **6016×4000 / 3,064,045 B** (later IFD; IFD1 holds only a 160×120 thumbnail) | Half-size develop (same code as DNG; untested on PEF itself — the K-3 has a preview) | ✅ Tested — K-3 full 6040×4032 (~9.9 s), Fast 1510×1008 (~2.9 s) (§7.5) | Worked with no fix — the only one of the seven that did. |
 | Adobe **.dng** | TIFF | ⚠️ Depends on the DNG — camera DNGs usually embed a preview (expected); **lossy DNGs have none (tested)** | ✅ Tested — lossy DNG falls back to half-size develop, 128×84, reported in `--json` | ✅ Tested — lossy DNG full 256×168, gradient verified; Fast 64×42, Balanced 128×84 | Synthetic Bayer DNG with a made-up camera was rejected by LibRaw (§2.3) — real camera DNGs should be unaffected, untested. |
 
 Formats with neither a preview nor a feasible fast decode: none
@@ -393,16 +472,20 @@ tool never invents pixels.
 
 ### 7.1 What exists on the branch
 
-- `tests/raw-to-jpg.js` (8 tests, Node): format sniffing
-  (TIFF/CR3/RAF/PNG/tiny buffer), preview extraction
-  byte-identical to the embedded JPEG, CLI preview on the
-  synthetic ARW (640×480), CLI full on the lossy DNG (256×168,
-  gradient ramps asserted), CLI preview fallback on the lossy
-  DNG (half-size develop, 128×84, fallback reported), CLI
-  Fast/Balanced scaling on the lossy DNG (64×42 / 128×84),
-  CLI full on the synthetic ARW failing honestly (no sensor
-  data), and the ILCE-1 acceptance test below (runs only when
-  the file is present; skips with a note otherwise, never faked).
+- `tests/raw-to-jpg.js` (13 tests, Node): format sniffing
+  (TIFF/CR3/RAF/PNG/tiny buffer, plus RW2 magic 85 and ORF magic
+  RO/RS), preview extraction byte-identical to the embedded JPEG,
+  CLI preview on the synthetic ARW (640×480), CLI full on the
+  lossy DNG (256×168, gradient ramps asserted), CLI preview
+  fallback on the lossy DNG (half-size develop, 128×84, fallback
+  reported), CLI Fast/Balanced scaling on the lossy DNG (64×42 /
+  128×84), CLI full on the synthetic ARW failing honestly (no sensor
+  data), synthetic-TIFF tests for the three preview fixes (a
+  multi-offset SubIFD array, a CR2-style JPEG strip — plus the DNG
+  strip returning null, and a RAF header offset/length), the ILCE-1
+  acceptance test below, and the seven-format CC0 acceptance test
+  (§7.5, runs only when the samples are present; skips with a note
+  otherwise, never faked).
 - `tests/parity.js`: one RAW case — preview extracts the
   embedded JPEG, full develops the DNG.
 - `tests/e2e.js` (headless Chrome): preview mode on the
@@ -435,10 +518,11 @@ the local copy). Results, CLI on this VM:
 
 ### 7.3 Results (this branch, Dec 12, 2026)
 
-- `tests/raw-to-jpg.js`: **8/8 passed**
+- `tests/raw-to-jpg.js`: **13/13 passed** (Dec 12, 2026, after the
+  §2.4 fixes; includes the seven-format CC0 acceptance test)
 - `tests/conformance.js`: **136/136 passed**
 - `tests/parity.js`: **37/37 passed**
-- `tests/e2e.js` (headless Chrome): **59/59 passed** (includes
+- `tests/e2e.js` (headless Chrome): **60/60 passed** (includes
   the three RAW GUI tests)
 - `tests/cli-e2e.js`: **18/18 passed**; `tests/mcp.js`:
   **15 passed, 0 failed**
@@ -451,16 +535,56 @@ the local copy). Results, CLI on this VM:
 
 ### 7.4 Not yet tested (gaps to close before/after merge)
 
-- No real NEF, CR2, CR3, RAF, ORF, RW2 or PEF file has been
-  run through the tool (§6). One sample per format — ideally
-  CC0 samples from raw.pixls.us — would turn the "Expected"
-  cells into "Tested".
 - No real Bayer DNG has been run (§2.3).
 - GUI timings on a phone (Android WebView): the e2e suite
   proves the GUI works in headless Chrome; it does not prove
   a 50 MP Full develop fits in a phone webview's memory (§9.4).
-- CR3 preview fallback (half-size develop) is code-complete
-  but untested for want of a CR3 sample.
+- No full-frame (non-crop) CR3 has been run: the EOS R sample
+  is a 1.6×-crop file (§7.5). A 30 MP EOS R / 45 MP EOS R5 CR3
+  would confirm full-size CRX decode.
+- Keep-details (EXIF) is silently dropped for NEF/CR2/PEF (and
+  RW2/ORF): their TIFF blocks exceed one 64 KB APP1 segment
+  (§3.4). It works for CR3 and RAF. Trimming the block to
+  IFD0 + ExifIFD is a separate fix.
+- The seven-format gap from the first draft of this section is
+  **closed**: NEF, CR2, CR3, RAF, ORF, RW2 and PEF are all
+  Tested in §6 with the CC0 samples in §2.4 (§7.5).
+
+### 7.5 Results: the seven CC0 samples (Dec 12, 2026)
+
+CLI on this VM (`node --max-old-space-size=4096`), quality 92,
+one run per mode per file. Wall is the whole CLI run including
+Node startup and JPEG encode; peak RSS is the child process peak
+(VmHWM). Preview output is the re-encoded embedded JPEG (so its
+bytes differ from the embedded bytes); develop outputs were
+checked non-black (mean RGB per channel sane) for every full
+develop. Per-format provenance is in §2.4.
+
+| Format / camera | Preview (embedded JPEG) | Fast (1/4 linear) | Full (sensor res) |
+|---|---|---|---|
+| NEF / Nikon D750 (18.0 MB) | 6016×4016, 1.50 MB, ~4.1 s, ~901 MB | 1508×1008, 0.24 MB, ~2.8 s, ~304 MB | 6032×4032, 3.83 MB, ~9.9 s, ~785 MB |
+| CR2 / Canon EOS 6D (23.2 MB) | 5472×3648, 1.85 MB, ~4.0 s, ~805 MB | 1374×918, 0.24 MB, ~2.7 s, ~309 MB | 5496×3670, 2.67 MB, ~8.2 s, ~664 MB |
+| CR3 / Canon EOS R, 1.6× crop (8.0 MB) | 4176×2784, 1.43 MB, ~2.2 s, ~549 MB | 1052×701, 0.21 MB, ~1.3 s, ~231 MB | 4208×2804, 2.23 MB, ~4.6 s, ~450 MB |
+| RAF / Fujifilm X-S10, X-Trans (18.7 MB) | 4416×2944, 1.64 MB, ~3.1 s, ~626 MB | 1562×1043, 0.35 MB, ~4.4 s, ~309 MB | 6246×4170, 4.68 MB, **~41.8 s**, ~841 MB |
+| ORF / OM System OM-1 (21.8 MB) | 3200×2400, 2.32 MB, ~1.9 s, ~462 MB | 1305×978, 0.69 MB, ~2.6 s, ~318 MB | 5220×3912, 7.17 MB, ~9.1 s, ~730 MB |
+| RW2 / Panasonic DC-G9 (24.3 MB) | 1920×1440, 0.95 MB, ~1.0 s, ~287 MB | 1305×978, 0.50 MB, ~1.9 s, ~340 MB | 5220×3912, 8.95 MB, ~9.2 s, ~839 MB |
+| PEF / Pentax K-3 (31.4 MB) | 6016×4000, 4.62 MB, ~5.4 s, ~996 MB | 1510×1008, 0.45 MB, ~2.9 s, ~406 MB | 6040×4032, 7.96 MB, ~9.9 s, ~921 MB |
+
+Two honest costs this table exposes:
+
+- **Preview is not always instant.** Nikon/Canon/Pentax embed
+  ~24 MP JPEGs, and preview mode decodes and re-encodes that
+  whole image: 4–5 s wall and ~0.8–1.0 GB peak RSS in the CLI
+  for NEF/CR2/PEF, vs ~1 s / ~0.3 GB for the RW2's 1920×1440
+  preview. The "fastest" label still holds relative to a
+  develop, but on a phone a 24 MP preview re-encode may be
+  heavy — same warning as §9.4, now with numbers.
+- **X-Trans full develop is slow.** The X-S10's full develop
+  takes ~42 s (LibRaw's X-Trans demosaic in WASM), ~5× the
+  ~9 s of a similar-size Bayer file. Fast (~4.4 s) is the
+  sane default for RAF; Full should carry a warning for
+  Fujifilm files, or at least the UI should not imply it is
+  quick.
 
 ## 8. DocCrate reuse (proposal, not built)
 
@@ -511,7 +635,8 @@ reuse steps, in order:
    If a user wants, say, 1/8 size or a quality slider for the
    demosaic itself, that is a `--scale` fraction parameter —
    not more toggles. Not built; decide only if asked for.
-6. **Sample files for the untested formats (§7.4).** One CC0
-   sample each for NEF/CR2/CR3/RAF/ORF/RW2/PEF would close
-   the matrix. Rajiv's group shoots Sony; Nikon/Canon/
-   Fujifilm samples would need sourcing.
+6. **Sample files for the untested formats (§7.4).** Closed
+   Dec 12, 2026: one CC0 sample each for NEF/CR2/CR3/RAF/ORF/
+   RW2/PEF from raw.pixls.us (§2.4, §7.5), with four preview-path
+   bugs fixed along the way. Remaining: a full-frame CR3 and a
+   real Bayer DNG.

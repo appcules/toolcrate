@@ -205,6 +205,12 @@
   // chain to find its exact length (all TIFF offsets are self-relative, so
   // the structure is self-describing). Returns {bytes, orientation} where
   // bytes is a private copy with Orientation already patched to 1, or null.
+  // The TIFF magic at offset 2 is 42 for plain TIFF, but camera RAWs vary
+  // it: Panasonic RW2 uses 85 (0x55), Olympus/OM ORF uses "RO"/"RS"
+  // (0x4f52/0x5253). parseTiff accepts all of them; the scan in
+  // extractExif only trusts a variant magic at offset 0 (the file's own
+  // header), so a stray "IIRO" sequence inside a HEIC file is never
+  // mistaken for a TIFF header.
   const TIFF_TYPE_SIZES = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4 };
   function parseTiff(u8, off) {
     try {
@@ -212,7 +218,8 @@
       const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
       const u16 = (o) => dv.getUint16(o, le);
       const u32 = (o) => dv.getUint32(o, le);
-      if (u16(off + 2) !== 42) return null;
+      const magic = u16(off + 2);
+      if (magic !== 42 && magic !== 0x55 && magic !== 0x4f52 && magic !== 0x5253) return null;
       let end = off + 8, orientation = 1, orientValOff = -1;
       const visited = new Set();
       const queue = [u32(off + 4)];
@@ -254,7 +261,13 @@
     for (let i = 0; i + 4 <= u8.length; i++) {
       const le = u8[i] === 0x49 && u8[i + 1] === 0x49 && u8[i + 2] === 0x2a && u8[i + 3] === 0x00;
       const be = u8[i] === 0x4d && u8[i + 1] === 0x4d && u8[i + 2] === 0x00 && u8[i + 3] === 0x2a;
-      if (!le && !be) continue;
+      // Variant TIFF magics (RW2 0x55, ORF "RO"/"RS") only at offset 0:
+      // that is the file's own header, not a stray byte sequence inside
+      // another container.
+      const variant = i === 0 && u8[i] === 0x49 && u8[i + 1] === 0x49 &&
+        ((u8[i + 2] === 0x55 && u8[i + 3] === 0x00) ||
+          (u8[i + 2] === 0x52 && (u8[i + 3] === 0x4f || u8[i + 3] === 0x53)));
+      if (!le && !be && !variant) continue;
       const parsed = parseTiff(u8, i);
       if (parsed) return parsed; // first candidate that parses cleanly wins
     }
@@ -541,10 +554,11 @@
   //    viewing a RAW inside a PDF — the preview is a plain valid JPEG.
   //    (Some RAWs embed a second, full-resolution JPEG in a later IFD;
   //    preview mode deliberately uses IFD0's, the camera's own preview.)
-  //    When a file has no embedded JPEG at all (lossy DNGs, some
-  //    CR3/RAF files), preview mode falls back to a half-resolution
-  //    develop (see Balanced) — slower than extraction, still far
-  //    cheaper than a full develop, and good enough for a preview.
+  //    When a file has no embedded JPEG at all (lossy DNGs), preview mode
+  //    falls back to a half-resolution develop (see Balanced) — slower
+  //    than extraction, still far cheaper than a full develop, and good
+  //    enough for a preview. CR3 and RAF were in this sentence in the
+  //    first draft; both turned out to embed JPEG previews (§3.1, §7.5).
   //    The row / CLI --json result says which path was actually used.
   //  * fast — half-resolution demosaic, downscaled to 1/4 linear size
   //    (1/16 of the pixels). Quick and light; good for sharing / web.
@@ -560,6 +574,19 @@
   const RAW_EXTS = [".arw", ".nef", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef", ".dng"];
   const RAW_EXT_SET = new Set(RAW_EXTS);
 
+  // TIFF-based RAWs (ARW/NEF/CR2/DNG/PEF/ORF/RW2) start with a TIFF header,
+  // but the magic at offset 2 is not always 42: Panasonic RW2 uses 85
+  // (0x55) and Olympus/OM ORF uses "RO" (0x4f52) or "RS" (0x5253).
+  // The IFD layout after the header is standard TIFF in all three cases.
+  function isTiffHeader(u8) {
+    if (u8[0] === 0x49 && u8[1] === 0x49) {
+      return (u8[2] === 0x2a && u8[3] === 0x00) ||
+        (u8[2] === 0x55 && u8[3] === 0x00) ||
+        (u8[2] === 0x52 && (u8[3] === 0x4f || u8[3] === 0x53));
+    }
+    return u8[0] === 0x4d && u8[1] === 0x4d && u8[2] === 0x00 && u8[3] === 0x2a;
+  }
+
   // Sniff the container from magic bytes, not the extension: TIFF-based
   // RAWs (ARW/NEF/CR2/DNG/PEF/ORF/RW2) start with a TIFF header, CR3 is
   // an ISO-BMFF file whose brand is "crx", RAF starts with "FUJIFILM".
@@ -573,9 +600,7 @@
     const ext = (filename || "").split(/[\\/]/).pop().split(".").pop();
     const extLower = ext ? "." + ext.toLowerCase() : "";
     const knownExt = RAW_EXT_SET.has(extLower) ? extLower.slice(1) : null;
-    const isTiff = (u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x2a && u8[3] === 0x00) ||
-      (u8[0] === 0x4d && u8[1] === 0x4d && u8[2] === 0x00 && u8[3] === 0x2a);
-    if (isTiff) return { container: "tiff", format: knownExt || "raw" };
+    if (isTiffHeader(u8)) return { container: "tiff", format: knownExt || "raw" };
     if (ascii(4, 4) === "ftyp" && ascii(8, 3) === "crx") return { container: "cr3", format: "cr3" }; // brand field is "crx " (4th byte is a space)
     if (ascii(0, 8) === "FUJIFILM") return { container: "raf", format: "raf" };
     return null;
@@ -600,6 +625,34 @@
     return { entries, next: u32(p + 2 + count * 12) };
   }
 
+  // Parse a JPEG's frame header (SOF0/1/2): { width, height, precision },
+  // or null when the bytes are not a decodable JPEG. Segments are walked
+  // by their declared lengths, so an EXIF thumbnail's own FFD8..FFD9
+  // inside APP1 does not confuse it. The precision check is the guard
+  // that separates a camera preview (8-bit) from sensor data stored as
+  // lossless JPEG (Canon CR2's RAW strip is a 14-bit JPEG, a lossy DNG's
+  // strip is 8-bit — the DNG case is excluded separately, see below).
+  function jpegSofInfo(u8, off, len) {
+    if (off == null || off < 0 || off + 2 > u8.length) return null;
+    if (u8[off] !== 0xff || u8[off + 1] !== 0xd8) return null;
+    const end = Math.min(u8.length, off + (len || u8.length - off));
+    let i = off + 2;
+    while (i + 9 <= end) {
+      if (u8[i] !== 0xff) return null;
+      const m = u8[i + 1];
+      if (m === 0xd8) { i += 2; continue; }
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+      if (m === 0xd9 || m === 0xda) return null; // ended / scan data before any SOF
+      const segLen = (u8[i + 2] << 8) | u8[i + 3];
+      if (segLen < 2 || i + 2 + segLen > end) return null;
+      if (m === 0xc0 || m === 0xc1 || m === 0xc2) {
+        return { precision: u8[i + 4], height: (u8[i + 5] << 8) | u8[i + 6], width: (u8[i + 7] << 8) | u8[i + 8] };
+      }
+      i += 2 + segLen;
+    }
+    return null;
+  }
+
   function isJpegBlob(u8, off, len) {
     if (!off || !len || off + len > u8.length || len < 64) return false;
     if (u8[off] !== 0xff || u8[off + 1] !== 0xd8) return false;
@@ -607,28 +660,69 @@
     // are FFD9, or one that at least contains FFD9 in its last 16 bytes
     // (some writers pad the preview with trailing zeros).
     for (let i = len - 2; i >= Math.max(0, len - 16); i--) {
-      if (u8[off + i] === 0xff && u8[off + i + 1] === 0xd9) return true;
+      if (u8[off + i] === 0xff && u8[off + i + 1] === 0xd9) {
+        const sof = jpegSofInfo(u8, off, len);
+        return !!sof && sof.precision === 8 && sof.width > 0 && sof.height > 0;
+      }
     }
     return false;
+  }
+
+  // Values of one IFD entry as numbers (SHORT/LONG/BYTE, inline when the
+  // whole value fits in the entry's 4-byte value field, otherwise read
+  // from the offset the field points to). The old SubIFD code read the
+  // value field itself as the offset for every element — a multi-offset
+  // SubIFD array (Nikon NEF) was never followed.
+  function tiffTagValues(u8, entry) {
+    const size = TIFF_TYPE_SIZES[entry.type] || 4;
+    const le = u8[0] === 0x49;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const out = [];
+    const inline = size * entry.count <= 4;
+    for (let i = 0; i < entry.count && i < 64; i++) {
+      const o = inline ? entry.valueOff + i * size : entry.raw32 + i * size;
+      if (o + size > u8.length) break;
+      out.push(size === 2 ? dv.getUint16(o, le) : size === 4 ? dv.getUint32(o, le) : dv.getUint8(o));
+    }
+    return out;
   }
 
   // Extract the camera's embedded JPEG preview. Prefers IFD0's
   // JPEGInterchangeFormat (tag 513) / JPEGInterchangeFormatLength (514)
   // — that is the preview the camera meant for quick viewing (e.g.
-  // Sony ILCE-1: 1616x1080, 117,354 bytes). Falls back to the largest
-  // valid embedded JPEG in any later IFD (IFD1 thumbnails, SubIFDs),
-  // then to a scan for standalone JPEG streams (Fujifilm RAF, whose
-  // preview is not referenced from a TIFF IFD). Returns a Uint8Array
-  // copy, or null when no embedded JPEG exists (e.g. lossy DNGs, which
-  // have no preview — preview mode then falls back to a half-size
-  // develop instead of failing).
+  // Sony ILCE-1: 1616x1080, 117,354 bytes). Otherwise takes the largest
+  // valid embedded JPEG found by any of these, in order:
+  //   * a strip (tags 111/117) that is itself a valid 8-bit JPEG —
+  //     Canon CR2 stores its full-size preview as IFD0's strip, not
+  //     via tags 513/514. Never for DNGs: a lossy DNG's strip is the
+  //     JPEG-compressed RAW data, not a preview (tag 0xC61A DNGVersion
+  //     marks those files, and they are excluded here).
+  //   * a JPEG in any later IFD (IFD1 thumbnails, SubIFDs — Nikon NEF
+  //     keeps its previews in SubIFDs, e.g. D750: 6016x4016 + 1620x1080).
+  //   * Panasonic RW2's IFD0 tag 0x002E, a byte blob holding the preview
+  //     JPEG (G9: 1920x1440).
+  //   * Fujifilm RAF's header fields: big-endian u32s at offset 84
+  //     (preview offset) and 88 (preview length) — X-S10: 4416x2944.
+  //   * a validated scan for standalone JPEG streams (Canon CR3's
+  //     embedded JPEGs, Olympus/OM ORF's preview in the maker-note area):
+  //     a candidate must start FFD8 + a real segment marker and carry
+  //     an 8-bit frame header — raw sensor bytes that merely contain an
+  //     FFD8 pair (RW2's 3.9 MB false run, RAF's compressed data) fail
+  //     that check. The scan never runs for DNGs, for the same reason
+  //     the strip rule excludes them.
+  // Returns a Uint8Array copy, or null when no embedded JPEG exists
+  // (e.g. lossy DNGs, which have no preview — preview mode then falls
+  // back to a half-size develop instead of failing).
   function extractEmbeddedPreview(buf) {
     if (!buf || buf.byteLength < 16) return null;
     const u8 = new Uint8Array(buf);
     const candidates = [];
     const seenIfds = new Set();
-    const isTiff = (u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x2a && u8[3] === 0x00) ||
-      (u8[0] === 0x4d && u8[1] === 0x4d && u8[2] === 0x00 && u8[3] === 0x2a);
+    const isTiff = isTiffHeader(u8);
+    const isRw2 = u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x55 && u8[3] === 0x00;
+    const isOrf = u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x52 && (u8[3] === 0x4f || u8[3] === 0x53);
+    const isRaf = u8[0] === 0x46 && u8[1] === 0x55 && u8[2] === 0x4a && u8[3] === 0x49;
+    let isDng = false;
     if (isTiff) {
       const queue = [{ off: u32le(u8, 4), ifd0: true }];
       let guard = 0;
@@ -638,6 +732,7 @@
         seenIfds.add(off);
         const ifd = readTiffIfd(u8, 0, off);
         if (!ifd) continue;
+        if (ifd.entries.has(0xc61a)) isDng = true; // DNGVersion: strips are RAW data, not previews
         const t513 = ifd.entries.get(0x0201), t514 = ifd.entries.get(0x0202);
         if (t513 && t514) {
           const joff = t513.raw32, jlen = t514.raw32;
@@ -647,13 +742,22 @@
             candidates.push(blob);
           }
         }
+        const t111 = ifd.entries.get(0x0111), t117 = ifd.entries.get(0x0117);
+        if (!isDng && t111 && t117) {
+          const offs = tiffTagValues(u8, t111), lens = tiffTagValues(u8, t117);
+          for (let i = 0; i < Math.min(offs.length, lens.length); i++) {
+            if (isJpegBlob(u8, offs[i], lens[i])) candidates.push(u8.slice(offs[i], offs[i] + lens[i]));
+          }
+        }
+        if (isRw2) {
+          const t2e = ifd.entries.get(0x002e);
+          if (t2e && t2e.type === 7 && t2e.count >= 1024 && isJpegBlob(u8, t2e.raw32, t2e.count)) {
+            candidates.push(u8.slice(t2e.raw32, t2e.raw32 + t2e.count));
+          }
+        }
         const sub = ifd.entries.get(0x014a); // SubIFD offsets
         if (sub) {
-          const n = sub.count, size = (TIFF_TYPE_SIZES[sub.type] || 4);
-          for (let i = 0; i < n && i < 16; i++) {
-            const v = size <= 4
-              ? new DataView(u8.buffer, u8.byteOffset).getUint32(sub.valueOff, u8[0] === 0x49)
-              : u32le(u8, sub.raw32 + i * 4);
+          for (const v of tiffTagValues(u8, sub)) {
             if (v) queue.push({ off: v, ifd0: false });
           }
         }
@@ -664,21 +768,39 @@
       candidates.sort((a, b) => b.length - a.length);
       return candidates[0];
     }
-    if (isTiff) return null; // TIFF RAWs with no IFD preview have none:
+    if (isDng) return null; // DNGs have no preview: never scan for one
+    if (isRaf) {
+      const off = (((u8[84] << 24) | (u8[85] << 16) | (u8[86] << 8) | u8[87]) >>> 0);
+      const len = (((u8[88] << 24) | (u8[89] << 16) | (u8[90] << 8) | u8[91]) >>> 0);
+      if (off > 0 && len >= 1024 && off + len <= u8.length && isJpegBlob(u8, off, len)) {
+        return u8.slice(off, off + len);
+      }
+    }
+    if (isTiff && !isOrf && !isRw2) return null; // TIFF RAWs with no IFD preview have none:
     // a lossy DNG's JPEG-compressed RAW strip must NOT be mistaken
     // for a preview — full mode decodes that strip properly instead.
-    // Scan for standalone JPEG streams (RAF and other non-TIFF layouts):
-    // every FFD8 ... FFD9 run is a candidate; take the largest that is
-    // at least 1 KB. Bounded scan: a 57 MB file has few SOI markers.
+    // Scan for standalone JPEG streams (CR3, RAF fallback, ORF, RW2):
+    // every FFD8 ... FFD9 run is a candidate; take the largest valid
+    // 8-bit JPEG of at least 1 KB. Bounded scan: a 57 MB file has few
+    // SOI markers. A run is only a candidate when it starts with a real
+    // JPEG segment marker and parses to an 8-bit frame header — sensor
+    // bytes that merely contain FFD8 fail here.
     let best = null;
-    for (let i = 0; i + 2 <= u8.length; i++) {
+    for (let i = 0; i + 2 < u8.length; i++) {
       if (u8[i] !== 0xff || u8[i + 1] !== 0xd8) continue;
+      if (u8[i + 2] !== 0xff) continue;
+      const m2 = u8[i + 3];
+      const okMarker = m2 === 0xdb || m2 === 0xe0 || m2 === 0xe1 || m2 === 0xee || m2 === 0xfe ||
+        (m2 >= 0xc0 && m2 <= 0xcf && m2 !== 0xc4 && m2 !== 0xc8 && m2 !== 0xcc);
+      if (!okMarker) continue;
       let end = -1;
       for (let j = i + 2; j + 1 < u8.length && j < i + 64 * 1024 * 1024; j++) {
         if (u8[j] === 0xff && u8[j + 1] === 0xd9) { end = j + 2; break; }
       }
-      if (end > 0 && end - i >= 1024 && (!best || end - i > best.length)) best = u8.slice(i, end);
-      i = end > 0 ? end - 2 : i;
+      if (end > 0 && end - i >= 1024 && isJpegBlob(u8, i, end - i) && (!best || end - i > best.length)) {
+        best = u8.slice(i, end);
+      }
+      if (end > 0) i = end - 2;
     }
     return best;
   }
@@ -793,7 +915,8 @@
             orientation = core.effectiveOrientation(exif, null, img.width, img.height);
             pixels = R.applyOrientation(img, orientation);
           } else {
-            // No embedded JPEG at all (lossy DNGs, some CR3/RAF files):
+            // No embedded JPEG at all (lossy DNGs — CR3 and RAF do embed
+            // JPEG previews, §3.1):
             // fall back to a half-resolution develop — a quarter of the
             // pixels of a full develop, still far cheaper, and good
             // enough for a preview. If that fails too, the error below
