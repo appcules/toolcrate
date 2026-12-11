@@ -35,3 +35,9 @@ already embedded inside the RAW file with ToolCrate's own TIFF parser
   runtime. This is an approved exception to ToolCrate's
   MIT/Apache/BSD-only vendoring rule, in the same pattern as the
   libheif exception for the HEIC to JPG tool (Issue #3).
+  **Approved by Anand Dec 12, 2026 — ToolCrate only (BSL 1.1).**
+  The approval covers LibRaw 0.22.1 via rawconvert-wasm 0.1.1
+  under the CDDL-1.0 election above. It does **not** extend to
+  DocCrate: DocCrate is closed source, so no LGPL/CDDL code
+  (no LibRaw, no rawconvert-wasm) goes into DocCrate — DocCrate
+  gets the preview extractor only.

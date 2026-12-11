@@ -334,9 +334,12 @@ fraction parameter, not more toggles — see §9.5.
 - This is an approved-exception shape, same as the libheif
   exception for HEIC to JPG (LGPL-3.0, Issue #3): the decoder
   ships unmodified as a separate, replaceable file, loaded
-  dynamically at runtime. It needs Anand's sign-off as an
-  exception to ToolCrate's MIT/Apache/BSD-only vendoring rule
-  (§9.2) — the same way libheif did.
+  dynamically at runtime. **Approved by Anand Dec 12, 2026 —
+  ToolCrate only (BSL 1.1).** The approval covers LibRaw 0.22.1
+  via rawconvert-wasm 0.1.1 under the CDDL-1.0 election above.
+  It does **not** extend to DocCrate: DocCrate is closed source,
+  so no LGPL/CDDL code (no LibRaw, no rawconvert-wasm) goes into
+  DocCrate — DocCrate gets the preview extractor only (§8 step 1).
 - **Size**: +1,162,438 bytes vendored (WASM 1,052,545 +
   glue 109,893), lazy-loaded only when a develop level runs.
   Preview mode adds zero bytes to the load. The app bundle is
@@ -473,20 +476,23 @@ reuse steps, in order:
 
 ## 9. Open decisions for Anand
 
-1. **Default level: Fast (current) vs Preview?** Fast works on
-   every file and gives real sensor data at 2165×1446 on the
-   acceptance file; Preview is instant but depends on the
-   camera's JPEG existing. The branch defaults to Fast. If the
-   tool is mostly used for quick viewing, Preview is the more
-   honest default — say the word and it is a one-line change
-   (CLI default + GUI selected option).
-2. **LibRaw license exception (§5).** Approve the CDDL-1.0
-   election and the vendored-WASM exception, in the same
-   pattern as the libheif exception for HEIC to JPG? Without
-   it, the develop levels cannot ship; preview-only would be
-   the fallback.
-3. **DocCrate reuse (§8).** Adopt step 1 (preview extractor)
-   for DocCrate now, or wait until this tool merges?
+1. **Default level: Fast (current) vs Preview?** ✅ **Decided
+   Dec 12, 2026 — default stays Fast** (works on every file,
+   real sensor data at 2165×1446 on the acceptance file).
+   Confirmed in code: CLI `default: "fast"` and GUI
+   `<option value="fast" selected>`.
+2. **LibRaw license exception (§5).** ✅ **Approved by Anand
+   Dec 12, 2026 — ToolCrate only (BSL 1.1):** CDDL-1.0 election
+   for LibRaw 0.22.1 via rawconvert-wasm 0.1.1, vendored-WASM
+   exception in the same pattern as the libheif exception.
+   Explicitly **not** approved for DocCrate (closed source —
+   no LGPL/CDDL code there; DocCrate gets the preview
+   extractor only, §8 step 1).
+3. **DocCrate reuse (§8).** ✅ **Approved Dec 12, 2026 — step 1
+   now (preview extractor only).** Step 2 (full develop in
+   DocCrate) is **not** approved and is not possible under the
+   closed-source constraint without a different, non-LGPL
+   decoder.
 4. **50 MP Full on mobile.** Full develop peaks at ~1.6 GB
    RSS in the CLI; a phone webview may OOM. Options: (a)
    warn in the UI when Full is picked on a large file,
