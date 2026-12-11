@@ -296,6 +296,20 @@ function pixelCompare(a, b) {
     }
   });
 
+  // ---------- RAW to JPG: preview extraction + full develop ----------
+  await t("parity raw: preview mode extracts the embedded JPEG, full mode develops the DNG", async () => {
+    const dir = tmp();
+    const r = run(["raw-to-jpg", path.join(DATA, "raw-preview.arw"), "--mode", "preview"], { cwd: dir });
+    assert(r.status === 0, "preview exit " + r.status + ": " + r.stderr.slice(0, 300));
+    const m1 = await sharp(path.join(dir, "raw-preview.jpg")).metadata();
+    assert(m1.width === 640 && m1.height === 480, "preview dims " + m1.width + "x" + m1.height);
+    const dir2 = tmp();
+    const r2 = run(["raw-to-jpg", path.join(DATA, "lossy.dng"), "--mode", "full"], { cwd: dir2 });
+    assert(r2.status === 0, "full exit " + r2.status + ": " + r2.stderr.slice(0, 300));
+    const m2 = await sharp(path.join(dir2, "lossy.jpg")).metadata();
+    assert(m2.width === 256 && m2.height === 168, "full dims " + m2.width + "x" + m2.height);
+  });
+
   const failed = results.filter((r) => r[0] === "FAIL");
   console.log("\n==== PARITY SUMMARY: " + (results.length - failed.length) + "/" + results.length + " passed ====");
   process.exitCode = failed.length ? 1 : 0;
