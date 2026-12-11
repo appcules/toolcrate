@@ -1,9 +1,13 @@
 # Design: RAW camera photo support (RAW to JPG)
 
-Status: **Implemented on branch `feature/raw-to-jpg` (unmerged, unpushed),
-Dec 12, 2026 — ToolCrate "RAW to JPG" tool, GUI + CLI, with the
-four-level speed/quality scale in §4. Not yet reviewed or merged.
-DocCrate reuse (§8) is a proposal in this doc, not built work.**
+Status: **Shipped in ToolCrate v0.5.0 (merged to main Dec 12, 2026,
+merge `227d688`) — ToolCrate "RAW to JPG" tool, GUI + CLI, with the
+four-level speed/quality scale in §4. DocCrate reuse (§8): step 1
+(preview extractor) is built on DocCrate branch
+`feature/raw-preview` (commit `797d35c`, unmerged, unpushed —
+parked Dec 12, 2026 while the ToolCrate release takes priority);
+step 2 (full develop in DocCrate) is not approved — DocCrate is
+closed source, so no LGPL/CDDL code goes there.**
 
 Requested: Dec 11–12, 2026, from Rajiv Roy (via Anand): ToolCrate's
 Image Converter rejected his Sony ARW outright — "Choose an image
