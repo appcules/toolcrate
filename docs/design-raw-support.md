@@ -307,6 +307,14 @@ tool uses.)
   "Balanced — develop at 1/2 size", "Full — develop at full
   resolution (slowest, best)") plus quality and keep-details
   controls.
+- **Output directory (bulk mode).** The shared `--out-dir`
+  flag applies: `toolcrate raw-to-jpg photos/ --out-dir
+  converted --mode fast` writes the loose JPGs into
+  `converted/` (created if needed). Default is the current
+  directory; `--zip` is opt-in — omitting it writes loose
+  JPGs, and `--no-zip` also parses. Verified Dec 12, 2026 on
+  the ILCE-1 file: `--mode preview --out-dir <dir>` wrote
+  `2026_Gujarat09545.jpg` (157,767 bytes) into that dir.
 
 ### 4.4 What is NOT tunable in v1 (deliberately)
 

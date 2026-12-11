@@ -775,7 +775,7 @@
         { name: "keep-details", kind: "tool", type: "boolean", default: true, help: "Keep the photo's EXIF details (date taken, camera, place) in the JPG." },
         { name: "zip", kind: "shared" },
       ],
-      examples: ["toolcrate raw-to-jpg photo.arw", "toolcrate raw-to-jpg photo.nef --mode preview", "toolcrate raw-to-jpg photos/ --mode full --quality 90 --zip", "toolcrate raw-to-jpg photo.arw --mode balanced"],
+      examples: ["toolcrate raw-to-jpg photo.arw", "toolcrate raw-to-jpg photo.nef --mode preview", "toolcrate raw-to-jpg photos/ --mode full --quality 90 --zip", "toolcrate raw-to-jpg photo.arw --mode balanced", "toolcrate raw-to-jpg photos/ --out-dir converted --mode fast"],
       smoke: { argv: ["{DATA}/lossy.dng"] },
       async run(ctx) {
         const R = ctx.backends.raster, core = ToolCores["raw-to-jpg"];
