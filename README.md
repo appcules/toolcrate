@@ -57,11 +57,14 @@ npm run tauri ios build       # once Apple Developer enrollment is complete
 The Android project lives in `src-tauri/gen/android/` and the shared entry
 point is `src-tauri/src/lib.rs`.
 
-## What's inside (30 tools)
+## What's inside (33 tools)
 
 - **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF, Compress
 - **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters,
-  HEIC to JPG (bulk, keeps EXIF photo details)
+  HEIC to JPG (bulk, keeps EXIF photo details), RAW to JPG (camera RAW —
+  Sony ARW, Nikon NEF, Canon CR2/CR3, Fujifilm RAF, DNG and more — a
+  speed/quality scale from embedded-preview to full RAW develop, keeps
+  EXIF photo details; see docs/design-raw-support.md)
 - **Data** — JSON Formatter, JSON Minifier, CSV→JSON, JSON→CSV, Base64,
   URL codec, Hash Generator (SHA-1/256/384/512), Diff Checker
 - **Text** — Word Counter, Case Converter, Password Generator, UUID Generator,
@@ -73,7 +76,11 @@ Libraries (all vendored in `vendor/`, no CDN): pdf-lib (MIT), JSZip (MIT),
 qrcode-generator (MIT), and — loaded lazily, only by the HEIC to JPG tool —
 heic2any (MIT) with its bundled libheif decoder (LGPL-3.0, shipped
 unmodified as a separate file; see `vendor/NOTICE-heic.md` and
-`vendor/LICENSE-libheif.txt`).
+`vendor/LICENSE-libheif.txt`) — and, loaded lazily, only by the RAW to JPG
+tool's full-develop mode, rawconvert-wasm (MIT) with its bundled LibRaw
+decoder (LGPL-2.1 / CDDL-1.0, shipped unmodified as a separate WASM file;
+see `vendor/NOTICE-raw.md` and `vendor/LICENSE-libraw-lgpl-2.1.txt`).
+The RAW tool's fast preview mode needs no decoder at all.
 
 ## Community: bugs, feature requests, discussion
 

@@ -88,9 +88,9 @@ async function waitDownload(namePart, timeout = 15000) {
 
   // ---------- shell ----------
   await page.goto("http://localhost:8901/", { waitUntil: "networkidle0" });
-  await t("home renders all 32 tool cards", async () => {
+  await t("home renders all 33 tool cards", async () => {
     const n = await page.$$eval(".card", (els) => els.length);
-    assert(n === 32, "cards=" + n);
+    assert(n === 33, "cards=" + n);
   });
   await t("search filters cards", async () => {
     await page.type("#search", "merge");
@@ -723,6 +723,69 @@ async function waitDownload(namePart, timeout = 15000) {
         assert(right[0] > 150 && right[2] < 110, "bulk-13 right px=" + right.join(",") + " (expected red-dominant)");
       }
     }
+  });
+
+  // ---------- RAW to JPG ----------
+  // Preview mode needs no decoder (pure TIFF parsing); full mode loads
+  // the vendored rawconvert WASM lazily, like the HEIC Tier-2 fallback.
+  async function waitRawDone() {
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .raw-progress");
+      return el && (el.textContent.startsWith("Done") || el.textContent.startsWith("Cancelled"));
+    }, { timeout: 120000 });
+  }
+  await gotoTool("raw-to-jpg");
+  await t("RAW→JPG: preview mode converts the synthetic ARW to a 640x480 JPEG", async () => {
+    await page.$eval("#toolBody select", (e) => { e.value = "preview"; });
+    await upload([path.join(DATA, "raw-preview.arw")]);
+    await clickBtn("Convert all");
+    await waitRawDone();
+    const body = await page.$eval("#toolBody .raw-progress", (e) => e.textContent);
+    assert(body.includes("1 converted"), "progress: " + body);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("raw-preview.jpg");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 640 && meta.height === 480, "dims=" + meta.width + "x" + meta.height);
+  });
+
+  await gotoTool("raw-to-jpg");
+  await t("RAW→JPG: full mode develops the lossy DNG to a 256x168 JPEG", async () => {
+    // Set the mode explicitly: gotoTool to the same id does not re-render
+    // (same-hash navigation), so the instance may still be on "preview"
+    // from the previous test.
+    await page.$eval("#toolBody select", (e) => { e.value = "full"; });
+    await upload([path.join(DATA, "lossy.dng")]);
+    await clickBtn("Convert all");
+    await waitRawDone();
+    const body = await page.$eval("#toolBody .raw-progress", (e) => e.textContent);
+    assert(body.includes("1 converted"), "progress: " + body);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("lossy.jpg");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 256 && meta.height === 168, "dims=" + meta.width + "x" + meta.height);
+  });
+
+  await gotoTool("raw-to-jpg");
+  await t("RAW→JPG: fast mode develops the lossy DNG at 1/4 size (64x42)", async () => {
+    await page.$eval("#toolBody select", (e) => { e.value = "fast"; });
+    await upload([path.join(DATA, "lossy.dng")]);
+    await clickBtn("Convert all");
+    await waitRawDone();
+    const body = await page.$eval("#toolBody .raw-progress", (e) => e.textContent);
+    assert(body.includes("1 converted"), "progress: " + body);
+    clearDownloads();
+    await clickDownload();
+    const f = await waitDownload("lossy.jpg");
+    const buf = fs.readFileSync(f);
+    assert(buf[0] === 0xff && buf[1] === 0xd8, "not a JPEG");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 64 && meta.height === 42, "dims=" + meta.width + "x" + meta.height);
   });
 
   await gotoTool("heic-to-jpg");

@@ -193,4 +193,63 @@ async function decodeHeic(bytes) {
   }
 }
 
-module.exports = { sniffFormat, decodeImage, encodeImage, resize, transform, applyOrientation, applyFilter, decodeHeic };
+// RAW full decode via vendored rawconvert-wasm (LibRaw 0.22.1 — see
+// vendor/NOTICE-raw.md). Returns pixels in STORED orientation plus the
+// LibRaw metadata (camera, dimensions, exposure); orientation is the
+// core's job, exactly as in decodeHeic. The WASM module is created once
+// per CLI process and reused across batch entries; each file's processor
+// is reset/deleted after use so a batch never holds two RAWs at once.
+// A 50 MP file needs ~1 GB of memory while developing — that is the
+// price of full-resolution demosaicing, and the reason the tool also
+// offers the embedded-preview mode, which needs no decoder at all.
+let rawModule = null;
+// opts.halfSize — half-resolution demosaic (dcraw -h): a quarter of the
+// pixels, roughly a quarter of the time and memory of a full develop.
+// The tool's preview mode uses it as the fallback when a RAW file has
+// no embedded JPEG preview at all.
+async function decodeRaw(bytes, filename, opts) {
+  if (!rawModule) {
+    const factory = require(path.join(ROOT, "vendor", "rawconvert", "rawconvert-core.js"));
+    const wasmPath = path.join(ROOT, "vendor", "rawconvert", "rawconvert-core.wasm");
+    rawModule = await factory({ locateFile: (p) => (p.endsWith(".wasm") ? wasmPath : p) });
+  }
+  const mod = rawModule;
+  const origLog = console.log, origErr = console.error;
+  console.log = () => {}; console.error = () => {};
+  const processor = new mod.RawProcessor();
+  try {
+    const ext = (String(filename || "raw").split(".").pop() || "raw").toLowerCase();
+    mod.FS.writeFile("/tmp/input." + ext, Buffer.from(bytes));
+    try {
+      if (!processor.loadFromFile("/tmp/input." + ext)) {
+        throw new Error(processor.getLastError() || "This RAW file could not be read.");
+      }
+      const meta = processor.getMetadata();
+      const ok = processor.process({ colorSpace: 1, interpolation: 3, outputBps: 8, halfSize: !!(opts && opts.halfSize), autoWhiteBalance: false, cameraWhiteBalance: true, brightness: 1.0, highlightMode: 0, noiseReduction: 0, medianPasses: 0 });
+      if (!ok) throw new Error(processor.getLastError() || "This RAW file could not be developed.");
+      if (!processor.exportRawPixels("/tmp/pixels.bin")) throw new Error(processor.getLastError() || "Could not read the developed pixels.");
+      const rawData = mod.FS.readFile("/tmp/pixels.bin");
+      const view = new DataView(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+      const width = view.getUint32(0, true), height = view.getUint32(4, true);
+      const bps = view.getUint16(8, true), colors = view.getUint8(10);
+      if (bps !== 8 || colors !== 3 || width < 1 || height < 1 || width > 20000 || height > 20000) {
+        throw new Error("Unexpected developed image (" + width + "x" + height + ", " + bps + "bpp, " + colors + " channels).");
+      }
+      const rgb = rawData.subarray(11, 11 + width * height * 3);
+      const rgba = Buffer.alloc(width * height * 4);
+      for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
+        rgba[j] = rgb[i]; rgba[j + 1] = rgb[i + 1]; rgba[j + 2] = rgb[i + 2]; rgba[j + 3] = 255;
+      }
+      return { data: rgba, width, height, meta };
+    } finally {
+      try { mod.FS.unlink("/tmp/input." + ext); } catch (e) { /* ignore */ }
+      try { mod.FS.unlink("/tmp/pixels.bin"); } catch (e) { /* ignore */ }
+    }
+  } finally {
+    try { processor.reset(); } catch (e) { /* ignore */ }
+    try { processor.delete(); } catch (e) { /* ignore */ }
+    console.log = origLog; console.error = origErr;
+  }
+}
+
+module.exports = { sniffFormat, decodeImage, encodeImage, resize, transform, applyOrientation, applyFilter, decodeHeic, decodeRaw };

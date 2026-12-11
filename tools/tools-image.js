@@ -205,6 +205,12 @@
   // chain to find its exact length (all TIFF offsets are self-relative, so
   // the structure is self-describing). Returns {bytes, orientation} where
   // bytes is a private copy with Orientation already patched to 1, or null.
+  // The TIFF magic at offset 2 is 42 for plain TIFF, but camera RAWs vary
+  // it: Panasonic RW2 uses 85 (0x55), Olympus/OM ORF uses "RO"/"RS"
+  // (0x4f52/0x5253). parseTiff accepts all of them; the scan in
+  // extractExif only trusts a variant magic at offset 0 (the file's own
+  // header), so a stray "IIRO" sequence inside a HEIC file is never
+  // mistaken for a TIFF header.
   const TIFF_TYPE_SIZES = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4 };
   function parseTiff(u8, off) {
     try {
@@ -212,7 +218,8 @@
       const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
       const u16 = (o) => dv.getUint16(o, le);
       const u32 = (o) => dv.getUint32(o, le);
-      if (u16(off + 2) !== 42) return null;
+      const magic = u16(off + 2);
+      if (magic !== 42 && magic !== 0x55 && magic !== 0x4f52 && magic !== 0x5253) return null;
       let end = off + 8, orientation = 1, orientValOff = -1;
       const visited = new Set();
       const queue = [u32(off + 4)];
@@ -254,7 +261,13 @@
     for (let i = 0; i + 4 <= u8.length; i++) {
       const le = u8[i] === 0x49 && u8[i + 1] === 0x49 && u8[i + 2] === 0x2a && u8[i + 3] === 0x00;
       const be = u8[i] === 0x4d && u8[i + 1] === 0x4d && u8[i + 2] === 0x00 && u8[i + 3] === 0x2a;
-      if (!le && !be) continue;
+      // Variant TIFF magics (RW2 0x55, ORF "RO"/"RS") only at offset 0:
+      // that is the file's own header, not a stray byte sequence inside
+      // another container.
+      const variant = i === 0 && u8[i] === 0x49 && u8[i + 1] === 0x49 &&
+        ((u8[i + 2] === 0x55 && u8[i + 3] === 0x00) ||
+          (u8[i + 2] === 0x52 && (u8[i + 3] === 0x4f || u8[i + 3] === 0x53)));
+      if (!le && !be && !variant) continue;
       const parsed = parseTiff(u8, i);
       if (parsed) return parsed; // first candidate that parses cleanly wins
     }
@@ -524,6 +537,612 @@
         H.dropzone({ accept: ".heic,.heif,image/heic,image/heif", multiple: true, label: "Drop .heic / .heif files here or click to choose", onFiles: (arr) => { files = arr; } }),
         H.row(H.el("label", null, "JPG quality (%):"), quality, keepLabel),
         H.el("p", "note", "Keeping photo details includes location when it's in the photo — untick for a clean copy."),
+        H.row(convertBtn, cancelBtn),
+        progress,
+        listWrap,
+        out
+      );
+    },
+  });
+
+  // ---------- RAW to JPG ----------
+  // A speed/quality scale, all fully local. Default is Fast.
+  //  * preview — extract the JPEG the camera already embedded in the RAW
+  //    file (IFD0's JPEGInterchangeFormat). No decoder, no demosaicing:
+  //    a 57 MB Sony ILCE-1 ARW yields its 1616x1080 / 117 KB preview in
+  //    milliseconds. This is also the cheap path DocCrate can reuse for
+  //    viewing a RAW inside a PDF — the preview is a plain valid JPEG.
+  //    (Some RAWs embed a second, full-resolution JPEG in a later IFD;
+  //    preview mode deliberately uses IFD0's, the camera's own preview.)
+  //    When a file has no embedded JPEG at all (lossy DNGs), preview mode
+  //    falls back to a half-resolution develop (see Balanced) — slower
+  //    than extraction, still far cheaper than a full develop, and good
+  //    enough for a preview. CR3 and RAF were in this sentence in the
+  //    first draft; both turned out to embed JPEG previews (§3.1, §7.5).
+  //    The row / CLI --json result says which path was actually used.
+  //  * fast — half-resolution demosaic, downscaled to 1/4 linear size
+  //    (1/16 of the pixels). Quick and light; good for sharing / web.
+  //  * balanced — half-resolution demosaic (LibRaw half-size: 1/2 linear,
+  //    1/4 of the pixels, no noise reduction or sharpening beyond
+  //    LibRaw's defaults). The middle of the scale.
+  //  * full — demosaic the actual sensor data at full resolution with
+  //    LibRaw compiled to WASM (rawconvert-wasm, vendored in
+  //    vendor/rawconvert/, loaded lazily — see vendor/NOTICE-raw.md).
+  //    Camera white balance + sRGB, AHD interpolation. A 50 MP file
+  //    takes seconds and ~1 GB of memory; files are processed one at a
+  //    time and every buffer/canvas is released after each file.
+  const RAW_EXTS = [".arw", ".nef", ".cr2", ".cr3", ".raf", ".orf", ".rw2", ".pef", ".dng"];
+  const RAW_EXT_SET = new Set(RAW_EXTS);
+
+  // TIFF-based RAWs (ARW/NEF/CR2/DNG/PEF/ORF/RW2) start with a TIFF header,
+  // but the magic at offset 2 is not always 42: Panasonic RW2 uses 85
+  // (0x55) and Olympus/OM ORF uses "RO" (0x4f52) or "RS" (0x5253).
+  // The IFD layout after the header is standard TIFF in all three cases.
+  function isTiffHeader(u8) {
+    if (u8[0] === 0x49 && u8[1] === 0x49) {
+      return (u8[2] === 0x2a && u8[3] === 0x00) ||
+        (u8[2] === 0x55 && u8[3] === 0x00) ||
+        (u8[2] === 0x52 && (u8[3] === 0x4f || u8[3] === 0x53));
+    }
+    return u8[0] === 0x4d && u8[1] === 0x4d && u8[2] === 0x00 && u8[3] === 0x2a;
+  }
+
+  // Sniff the container from magic bytes, not the extension: TIFF-based
+  // RAWs (ARW/NEF/CR2/DNG/PEF/ORF/RW2) start with a TIFF header, CR3 is
+  // an ISO-BMFF file whose brand is "crx", RAF starts with "FUJIFILM".
+  // Returns { container: "tiff"|"cr3"|"raf"|null, format } where format
+  // is the lower-case extension when it is a known RAW extension, else
+  // the container-derived guess ("raw") — null when not a RAW at all.
+  function detectRawFormat(buf, filename) {
+    if (!buf || buf.byteLength < 16) return null;
+    const u8 = new Uint8Array(buf, 0, Math.min(buf.byteLength, 32));
+    const ascii = (o, n) => String.fromCharCode.apply(null, u8.subarray(o, o + n));
+    const ext = (filename || "").split(/[\\/]/).pop().split(".").pop();
+    const extLower = ext ? "." + ext.toLowerCase() : "";
+    const knownExt = RAW_EXT_SET.has(extLower) ? extLower.slice(1) : null;
+    if (isTiffHeader(u8)) return { container: "tiff", format: knownExt || "raw" };
+    if (ascii(4, 4) === "ftyp" && ascii(8, 3) === "crx") return { container: "cr3", format: "cr3" }; // brand field is "crx " (4th byte is a space)
+    if (ascii(0, 8) === "FUJIFILM") return { container: "raf", format: "raf" };
+    return null;
+  }
+
+  // Walk one TIFF IFD, returning { entries: Map<tag, {type, count, valueOffset|value}>, next }.
+  // All offsets are relative to the TIFF header at `base`.
+  function readTiffIfd(u8, base, ifdOff) {
+    const le = u8[base] === 0x49;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const u16 = (o) => dv.getUint16(o, le);
+    const u32 = (o) => dv.getUint32(o, le);
+    const p = base + ifdOff;
+    if (p + 2 > u8.length) return null;
+    const count = u16(p);
+    if (count > 1024 || p + 2 + count * 12 + 4 > u8.length) return null;
+    const entries = new Map();
+    for (let i = 0; i < count; i++) {
+      const e = p + 2 + i * 12;
+      entries.set(u16(e), { type: u16(e + 2), count: u32(e + 4), valueOff: e + 8, raw32: u32(e + 8) });
+    }
+    return { entries, next: u32(p + 2 + count * 12) };
+  }
+
+  // Parse a JPEG's frame header (SOF0/1/2): { width, height, precision },
+  // or null when the bytes are not a decodable JPEG. Segments are walked
+  // by their declared lengths, so an EXIF thumbnail's own FFD8..FFD9
+  // inside APP1 does not confuse it. The precision check is the guard
+  // that separates a camera preview (8-bit) from sensor data stored as
+  // lossless JPEG (Canon CR2's RAW strip is a 14-bit JPEG, a lossy DNG's
+  // strip is 8-bit — the DNG case is excluded separately, see below).
+  function jpegSofInfo(u8, off, len) {
+    if (off == null || off < 0 || off + 2 > u8.length) return null;
+    if (u8[off] !== 0xff || u8[off + 1] !== 0xd8) return null;
+    const end = Math.min(u8.length, off + (len || u8.length - off));
+    let i = off + 2;
+    while (i + 9 <= end) {
+      if (u8[i] !== 0xff) return null;
+      const m = u8[i + 1];
+      if (m === 0xd8) { i += 2; continue; }
+      if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+      if (m === 0xd9 || m === 0xda) return null; // ended / scan data before any SOF
+      const segLen = (u8[i + 2] << 8) | u8[i + 3];
+      if (segLen < 2 || i + 2 + segLen > end) return null;
+      if (m === 0xc0 || m === 0xc1 || m === 0xc2) {
+        return { precision: u8[i + 4], height: (u8[i + 5] << 8) | u8[i + 6], width: (u8[i + 7] << 8) | u8[i + 8] };
+      }
+      i += 2 + segLen;
+    }
+    return null;
+  }
+
+  function isJpegBlob(u8, off, len) {
+    if (!off || !len || off + len > u8.length || len < 64) return false;
+    if (u8[off] !== 0xff || u8[off + 1] !== 0xd8) return false;
+    // A well-formed JPEG ends FFD9; accept a blob whose last two bytes
+    // are FFD9, or one that at least contains FFD9 in its last 16 bytes
+    // (some writers pad the preview with trailing zeros).
+    for (let i = len - 2; i >= Math.max(0, len - 16); i--) {
+      if (u8[off + i] === 0xff && u8[off + i + 1] === 0xd9) {
+        const sof = jpegSofInfo(u8, off, len);
+        return !!sof && sof.precision === 8 && sof.width > 0 && sof.height > 0;
+      }
+    }
+    return false;
+  }
+
+  // Values of one IFD entry as numbers (SHORT/LONG/BYTE, inline when the
+  // whole value fits in the entry's 4-byte value field, otherwise read
+  // from the offset the field points to). The old SubIFD code read the
+  // value field itself as the offset for every element — a multi-offset
+  // SubIFD array (Nikon NEF) was never followed.
+  function tiffTagValues(u8, entry) {
+    const size = TIFF_TYPE_SIZES[entry.type] || 4;
+    const le = u8[0] === 0x49;
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const out = [];
+    const inline = size * entry.count <= 4;
+    for (let i = 0; i < entry.count && i < 64; i++) {
+      const o = inline ? entry.valueOff + i * size : entry.raw32 + i * size;
+      if (o + size > u8.length) break;
+      out.push(size === 2 ? dv.getUint16(o, le) : size === 4 ? dv.getUint32(o, le) : dv.getUint8(o));
+    }
+    return out;
+  }
+
+  // Extract the camera's embedded JPEG preview. Prefers IFD0's
+  // JPEGInterchangeFormat (tag 513) / JPEGInterchangeFormatLength (514)
+  // — that is the preview the camera meant for quick viewing (e.g.
+  // Sony ILCE-1: 1616x1080, 117,354 bytes). Otherwise takes the largest
+  // valid embedded JPEG found by any of these, in order:
+  //   * a strip (tags 111/117) that is itself a valid 8-bit JPEG —
+  //     Canon CR2 stores its full-size preview as IFD0's strip, not
+  //     via tags 513/514. Never for DNGs: a lossy DNG's strip is the
+  //     JPEG-compressed RAW data, not a preview (tag 0xC61A DNGVersion
+  //     marks those files, and they are excluded here).
+  //   * a JPEG in any later IFD (IFD1 thumbnails, SubIFDs — Nikon NEF
+  //     keeps its previews in SubIFDs, e.g. D750: 6016x4016 + 1620x1080).
+  //   * Panasonic RW2's IFD0 tag 0x002E, a byte blob holding the preview
+  //     JPEG (G9: 1920x1440).
+  //   * Fujifilm RAF's header fields: big-endian u32s at offset 84
+  //     (preview offset) and 88 (preview length) — X-S10: 4416x2944.
+  //   * a validated scan for standalone JPEG streams (Canon CR3's
+  //     embedded JPEGs, Olympus/OM ORF's preview in the maker-note area):
+  //     a candidate must start FFD8 + a real segment marker and carry
+  //     an 8-bit frame header — raw sensor bytes that merely contain an
+  //     FFD8 pair (RW2's 3.9 MB false run, RAF's compressed data) fail
+  //     that check. The scan never runs for DNGs, for the same reason
+  //     the strip rule excludes them.
+  // Returns a Uint8Array copy, or null when no embedded JPEG exists
+  // (e.g. lossy DNGs, which have no preview — preview mode then falls
+  // back to a half-size develop instead of failing).
+  function extractEmbeddedPreview(buf) {
+    if (!buf || buf.byteLength < 16) return null;
+    const u8 = new Uint8Array(buf);
+    const candidates = [];
+    const seenIfds = new Set();
+    const isTiff = isTiffHeader(u8);
+    const isRw2 = u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x55 && u8[3] === 0x00;
+    const isOrf = u8[0] === 0x49 && u8[1] === 0x49 && u8[2] === 0x52 && (u8[3] === 0x4f || u8[3] === 0x53);
+    const isRaf = u8[0] === 0x46 && u8[1] === 0x55 && u8[2] === 0x4a && u8[3] === 0x49;
+    let isDng = false;
+    if (isTiff) {
+      const queue = [{ off: u32le(u8, 4), ifd0: true }];
+      let guard = 0;
+      while (queue.length && guard++ < 64) {
+        const { off, ifd0 } = queue.shift();
+        if (!off || off < 8 || seenIfds.has(off)) continue;
+        seenIfds.add(off);
+        const ifd = readTiffIfd(u8, 0, off);
+        if (!ifd) continue;
+        if (ifd.entries.has(0xc61a)) isDng = true; // DNGVersion: strips are RAW data, not previews
+        const t513 = ifd.entries.get(0x0201), t514 = ifd.entries.get(0x0202);
+        if (t513 && t514) {
+          const joff = t513.raw32, jlen = t514.raw32;
+          if (isJpegBlob(u8, joff, jlen)) {
+            const blob = u8.slice(joff, joff + jlen);
+            if (ifd0) return blob; // IFD0's preview wins outright
+            candidates.push(blob);
+          }
+        }
+        const t111 = ifd.entries.get(0x0111), t117 = ifd.entries.get(0x0117);
+        if (!isDng && t111 && t117) {
+          const offs = tiffTagValues(u8, t111), lens = tiffTagValues(u8, t117);
+          for (let i = 0; i < Math.min(offs.length, lens.length); i++) {
+            if (isJpegBlob(u8, offs[i], lens[i])) candidates.push(u8.slice(offs[i], offs[i] + lens[i]));
+          }
+        }
+        if (isRw2) {
+          const t2e = ifd.entries.get(0x002e);
+          if (t2e && t2e.type === 7 && t2e.count >= 1024 && isJpegBlob(u8, t2e.raw32, t2e.count)) {
+            candidates.push(u8.slice(t2e.raw32, t2e.raw32 + t2e.count));
+          }
+        }
+        const sub = ifd.entries.get(0x014a); // SubIFD offsets
+        if (sub) {
+          for (const v of tiffTagValues(u8, sub)) {
+            if (v) queue.push({ off: v, ifd0: false });
+          }
+        }
+        if (ifd.next) queue.push({ off: ifd.next, ifd0: false });
+      }
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => b.length - a.length);
+      return candidates[0];
+    }
+    if (isDng) return null; // DNGs have no preview: never scan for one
+    if (isRaf) {
+      const off = (((u8[84] << 24) | (u8[85] << 16) | (u8[86] << 8) | u8[87]) >>> 0);
+      const len = (((u8[88] << 24) | (u8[89] << 16) | (u8[90] << 8) | u8[91]) >>> 0);
+      if (off > 0 && len >= 1024 && off + len <= u8.length && isJpegBlob(u8, off, len)) {
+        return u8.slice(off, off + len);
+      }
+    }
+    if (isTiff && !isOrf && !isRw2) return null; // TIFF RAWs with no IFD preview have none:
+    // a lossy DNG's JPEG-compressed RAW strip must NOT be mistaken
+    // for a preview — full mode decodes that strip properly instead.
+    // Scan for standalone JPEG streams (CR3, RAF fallback, ORF, RW2):
+    // every FFD8 ... FFD9 run is a candidate; take the largest valid
+    // 8-bit JPEG of at least 1 KB. Bounded scan: a 57 MB file has few
+    // SOI markers. A run is only a candidate when it starts with a real
+    // JPEG segment marker and parses to an 8-bit frame header — sensor
+    // bytes that merely contain FFD8 fail here.
+    let best = null;
+    for (let i = 0; i + 2 < u8.length; i++) {
+      if (u8[i] !== 0xff || u8[i + 1] !== 0xd8) continue;
+      if (u8[i + 2] !== 0xff) continue;
+      const m2 = u8[i + 3];
+      const okMarker = m2 === 0xdb || m2 === 0xe0 || m2 === 0xe1 || m2 === 0xee || m2 === 0xfe ||
+        (m2 >= 0xc0 && m2 <= 0xcf && m2 !== 0xc4 && m2 !== 0xc8 && m2 !== 0xcc);
+      if (!okMarker) continue;
+      let end = -1;
+      for (let j = i + 2; j + 1 < u8.length && j < i + 64 * 1024 * 1024; j++) {
+        if (u8[j] === 0xff && u8[j + 1] === 0xd9) { end = j + 2; break; }
+      }
+      if (end > 0 && end - i >= 1024 && isJpegBlob(u8, i, end - i) && (!best || end - i > best.length)) {
+        best = u8.slice(i, end);
+      }
+      if (end > 0) i = end - 2;
+    }
+    return best;
+  }
+  function u32le(u8, o) {
+    return (u8[o] | (u8[o + 1] << 8) | (u8[o + 2] << 16) | (u8[o + 3] << 24)) >>> 0;
+  }
+
+  // Everything about RAW except the actual pixel decode/encode is pure
+  // and platform-free — expose it as the tool's core for the CLI.
+  ToolCores["raw-to-jpg"] = { RAW_EXTS, detectRawFormat, extractEmbeddedPreview, extractExif, insertExifSegment, effectiveOrientation };
+
+  let rawConvertLoader = null;
+  function loadRawConvert() {
+    if (typeof window !== "undefined" && window.createRawConvertCore) {
+      return Promise.resolve(window.createRawConvertCore);
+    }
+    if (!rawConvertLoader) {
+      rawConvertLoader = new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "vendor/rawconvert/rawconvert-core.js"; // lazy: only when a RAW needs full decode
+        s.onload = () => (window.createRawConvertCore ? resolve(window.createRawConvertCore) : reject(new Error("RAW decoder unavailable")));
+        s.onerror = () => reject(new Error("RAW decoder failed to load"));
+        document.head.appendChild(s);
+      });
+    }
+    return rawConvertLoader;
+  }
+
+  // Full decode in the browser: LibRaw via the vendored WASM core.
+  // Returns { data: Uint8ClampedArray(RGBA), width, height, meta }.
+  // The module is created once per page and reused; each file's WASM
+  // processor is reset after use so a batch never holds two RAWs.
+  let rawConvertModule = null;
+  // halfSize: true = half-resolution demosaic (dcraw -h), used by the
+  // preview mode's fallback when a file has no embedded JPEG preview.
+  async function decodeRawFull(file, halfSize) {
+    const factory = await loadRawConvert();
+    if (!rawConvertModule) {
+      rawConvertModule = await factory({
+        locateFile: (p) => (p.endsWith(".wasm") ? "vendor/rawconvert/rawconvert-core.wasm" : p),
+      });
+    }
+    const mod = rawConvertModule;
+    const processor = new mod.RawProcessor();
+    try {
+      const buf = await file.arrayBuffer();
+      const ext = (file.name.split(".").pop() || "raw").toLowerCase();
+      mod.FS.writeFile("/tmp/input." + ext, new Uint8Array(buf));
+      try {
+        if (!processor.loadFromFile("/tmp/input." + ext)) {
+          throw new Error(processor.getLastError() || "This RAW file could not be read.");
+        }
+        const meta = processor.getMetadata();
+        if (!processor.process({ colorSpace: 1, interpolation: 3, outputBps: 8, halfSize: !!halfSize, autoWhiteBalance: false, cameraWhiteBalance: true, brightness: 1.0, highlightMode: 0, noiseReduction: 0, medianPasses: 0 })) {
+          throw new Error(processor.getLastError() || "This RAW file could not be developed.");
+        }
+        const exported = processor.exportRawPixels("/tmp/pixels.bin");
+        if (!exported) throw new Error(processor.getLastError() || "Could not read the developed pixels.");
+        const rawData = mod.FS.readFile("/tmp/pixels.bin");
+        const view = new DataView(rawData.buffer, rawData.byteOffset, rawData.byteLength);
+        const width = view.getUint32(0, true), height = view.getUint32(4, true);
+        const bps = view.getUint16(8, true), colors = view.getUint8(10);
+        if (bps !== 8 || colors !== 3 || width < 1 || height < 1 || width > 20000 || height > 20000) {
+          throw new Error("Unexpected developed image (" + width + "x" + height + ", " + bps + "bpp, " + colors + " channels).");
+        }
+        const rgb = rawData.subarray(11, 11 + width * height * 3);
+        const rgba = new Uint8ClampedArray(width * height * 4);
+        for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
+          rgba[j] = rgb[i]; rgba[j + 1] = rgb[i + 1]; rgba[j + 2] = rgb[i + 2]; rgba[j + 3] = 255;
+        }
+        return { data: rgba, width, height, meta };
+      } finally {
+        try { mod.FS.unlink("/tmp/input." + ext); } catch (e) { /* ignore */ }
+        try { mod.FS.unlink("/tmp/pixels.bin"); } catch (e) { /* ignore */ }
+      }
+    } finally {
+      try { processor.reset(); } catch (e) { /* ignore */ }
+      try { processor.delete(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  ToolRegistry.register({
+    id: "raw-to-jpg", name: "RAW to JPG", category: "Images", icon: "📷",
+    description: "Convert camera RAW photos (Sony ARW, Nikon NEF, Canon CR2/CR3, Fujifilm RAF, DNG…) to JPG — fast embedded preview or full RAW develop, right on your device.",
+    keywords: "raw arw nef cr2 cr3 raf dng orf rw2 pef camera photo sony nikon canon fujifilm convert jpg",
+    cli: {
+      mcp: true,
+      inputs: "batch", outputKind: "files",
+      acceptExts: RAW_EXTS,
+      zipName: "raw-to-jpg.zip",
+      options: [
+        { name: "mode", kind: "shared", values: ["preview", "fast", "balanced", "full"], default: "fast", help: "Speed/quality scale: preview = the JPEG embedded in the RAW file (fastest; falls back to a half-resolution develop when a file has no embedded preview); fast = half-resolution demosaic downscaled to 1/4 linear size; balanced = half-resolution demosaic (1/2 linear size); full = demosaic at full resolution (slowest, best quality)." },
+        { name: "quality", kind: "shared", default: 92 },
+        { name: "keep-details", kind: "tool", type: "boolean", default: true, help: "Keep the photo's EXIF details (date taken, camera, place) in the JPG." },
+        { name: "zip", kind: "shared" },
+      ],
+      examples: ["toolcrate raw-to-jpg photo.arw", "toolcrate raw-to-jpg photo.nef --mode preview", "toolcrate raw-to-jpg photos/ --mode full --quality 90 --zip", "toolcrate raw-to-jpg photo.arw --mode balanced", "toolcrate raw-to-jpg photos/ --out-dir converted --mode fast"],
+      smoke: { argv: ["{DATA}/lossy.dng"] },
+      async run(ctx) {
+        const R = ctx.backends.raster, core = ToolCores["raw-to-jpg"];
+        const e = ctx.entry;
+        const buf = e.bytes.buffer.slice(e.bytes.byteOffset, e.bytes.byteOffset + e.bytes.byteLength);
+        const detected = core.detectRawFormat(buf, e.name);
+        if (!detected) throw new Error("Not a camera RAW file.");
+        const exif = core.extractExif(buf);
+        const mode = ctx.opts.mode || "fast";
+        let pixels, orientation, fallback = null;
+        if (mode === "preview") {
+          const preview = core.extractEmbeddedPreview(buf);
+          if (preview) {
+            const img = R.decodeImage(preview);
+            orientation = core.effectiveOrientation(exif, null, img.width, img.height);
+            pixels = R.applyOrientation(img, orientation);
+          } else {
+            // No embedded JPEG at all (lossy DNGs — CR3 and RAF do embed
+            // JPEG previews, §3.1):
+            // fall back to a half-resolution develop — a quarter of the
+            // pixels of a full develop, still far cheaper, and good
+            // enough for a preview. If that fails too, the error below
+            // is the develop error, which names the real problem.
+            const decoded = await R.decodeRaw(buf, e.name, { halfSize: true });
+            const tw = Math.max(1, Math.round(decoded.meta.width / 2));
+            const th = Math.max(1, Math.round(decoded.meta.height / 2));
+            const img0 = (decoded.width !== tw || decoded.height !== th)
+              ? R.resize(decoded, tw, th) : decoded;
+            orientation = core.effectiveOrientation(exif, null, img0.width, img0.height);
+            pixels = R.applyOrientation(img0, orientation);
+            fallback = "half-size-develop";
+          }
+        } else if (mode === "fast" || mode === "balanced") {
+          // Half-resolution demosaic (LibRaw half-size: a quarter of the
+          // pixels, no noise reduction / sharpening beyond LibRaw's
+          // defaults), then a bilinear downscale to the exact target
+          // size (1/4 linear for fast, 1/2 for balanced). The resize
+          // is unconditional: half-size is a Bayer-only shortcut — for
+          // LinearRaw files (lossy DNG) it is a no-op and the decode
+          // comes back full-size, so the target size is enforced here.
+          const decoded = await R.decodeRaw(buf, e.name, { halfSize: true });
+          const div = mode === "fast" ? 4 : 2;
+          const tw = Math.max(1, Math.round(decoded.meta.width / div));
+          const th = Math.max(1, Math.round(decoded.meta.height / div));
+          const img = (decoded.width !== tw || decoded.height !== th)
+            ? R.resize(decoded, tw, th) : decoded;
+          orientation = core.effectiveOrientation(exif, null, img.width, img.height);
+          pixels = R.applyOrientation(img, orientation);
+        } else {
+          const decoded = await R.decodeRaw(buf, e.name);
+          orientation = core.effectiveOrientation(exif, null, decoded.width, decoded.height);
+          pixels = R.applyOrientation(decoded, orientation);
+        }
+        let jpg = R.encodeImage(pixels, "jpeg", ctx.opts.quality);
+        if (ctx.opts.keepDetails && exif) {
+          const merged = core.insertExifSegment(new Uint8Array(jpg), exif.bytes);
+          if (merged !== jpg) jpg = Buffer.from(merged);
+        }
+        const res = { artifacts: [{ name: stemOf(e.name) + ".jpg", bytes: jpg }] };
+        if (fallback) res.data = { mode: "preview", fallback };
+        return res;
+      },
+    },
+    render(c, H) {
+      let files = [];
+      let running = false, cancelled = false;
+
+      const modeSel = document.createElement("select");
+      modeSel.innerHTML = '<option value="preview">Preview — the JPEG inside the file (fastest)</option><option value="fast" selected>Fast — develop at 1/4 size</option><option value="balanced">Balanced — develop at 1/2 size</option><option value="full">Full — develop at full resolution (slowest, best)</option>';
+      const quality = document.createElement("input");
+      quality.type = "number"; quality.value = 92; quality.min = 1; quality.max = 100; quality.className = "raw-quality";
+      const keep = document.createElement("input");
+      keep.type = "checkbox"; keep.checked = true; keep.className = "raw-keep";
+      const keepLabel = H.el("label", null, " Keep photo details (date taken, camera, place)");
+      keepLabel.prepend(keep);
+      const progress = H.el("p", "note raw-progress", "");
+      const listWrap = H.el("div", "raw-list");
+      const out = H.resultArea();
+
+      async function decodePreview(file, buf) {
+        const preview = extractEmbeddedPreview(buf);
+        if (!preview) throw new Error("No embedded JPEG preview in this file — try Full quality instead.");
+        const blob = new Blob([preview], { type: "image/jpeg" });
+        let bmp;
+        if (window.createImageBitmap) bmp = await createImageBitmap(blob, { imageOrientation: "none" });
+        else bmp = await H.readImage(blob);
+        return bmp;
+      }
+
+      // Develop to a canvas: halfSize = LibRaw half-resolution demosaic.
+      // Returns { canvas, w, h, meta } with meta.width/height the FULL
+      // sensor size (for the Fast downscale target).
+      async function developCanvas(file, halfSize) {
+        const decoded = await decodeRawFull(file, halfSize);
+        const cv0 = document.createElement("canvas");
+        cv0.width = decoded.width; cv0.height = decoded.height;
+        cv0.getContext("2d").putImageData(new ImageData(decoded.data, decoded.width, decoded.height), 0, 0);
+        return { canvas: cv0, w: decoded.width, h: decoded.height, meta: decoded.meta };
+      }
+      function downscaleCanvas(src, tw, th) {
+        const cv = document.createElement("canvas");
+        cv.width = tw; cv.height = th;
+        cv.getContext("2d").drawImage(src, 0, 0, tw, th);
+        return cv;
+      }
+
+      async function convertOne(file, mode, keepDetails, q) {
+        const buf = await file.arrayBuffer();
+        const detected = detectRawFormat(buf, file.name);
+        if (!detected) throw new Error("Not a camera RAW file.");
+        const exif = extractExif(buf);
+        let bmp = null, w, h, usedMode = mode;
+        try {
+          if (mode === "preview") {
+            try {
+              bmp = await decodePreview(file, buf);
+            } catch (previewErr) {
+              // No embedded JPEG (or an unreadable one): fall back to a
+              // half-resolution develop — same pixels the CLI preview
+              // mode falls back to — and say so in the row.
+              const d = await developCanvas(file, true);
+              const tw = Math.max(1, Math.round(d.meta.width / 2));
+              const th = Math.max(1, Math.round(d.meta.height / 2));
+              bmp = (d.w !== tw || d.h !== th) ? downscaleCanvas(d.canvas, tw, th) : d.canvas;
+              w = tw; h = th;
+              usedMode = "preview (half-size develop)";
+            }
+          } else if (mode === "fast" || mode === "balanced") {
+            try {
+              const d = await developCanvas(file, true);
+              const div = mode === "fast" ? 4 : 2;
+              const tw = Math.max(1, Math.round(d.meta.width / div));
+              const th = Math.max(1, Math.round(d.meta.height / div));
+              // Unconditional target size: half-size is a Bayer-only
+              // shortcut — for LinearRaw files it is a no-op and the
+              // develop comes back full-size (see the CLI twin above).
+              bmp = (d.w !== tw || d.h !== th) ? downscaleCanvas(d.canvas, tw, th) : d.canvas;
+              w = tw; h = th;
+            } catch (developErr) {
+              // Develop failed (unsupported camera/compression) — fall
+              // back to the embedded preview rather than failing outright.
+              bmp = await decodePreview(file, buf);
+              usedMode = "preview (fallback)";
+            }
+          } else {
+            try {
+              const d = await developCanvas(file, false);
+              bmp = d.canvas; w = d.w; h = d.h;
+            } catch (fullErr) {
+              // Full develop failed (unsupported camera/compression) —
+              // fall back to the embedded preview rather than failing
+              // the file outright, and say so in the row.
+              bmp = await decodePreview(file, buf);
+              usedMode = "preview (fallback)";
+            }
+          }
+          if (!bmp) throw new Error("Couldn't read this file.");
+          w = w || bmp.width || bmp.naturalWidth; h = h || bmp.height || bmp.naturalHeight;
+          const orientation = effectiveOrientation(exif, null, w, h);
+          const cv = orientedCanvas(bmp, w, h, orientation);
+          if (bmp.close) bmp.close();
+          const outW = cv.width, outH = cv.height;
+          let blob = await new Promise((res) => cv.toBlob(res, "image/jpeg", q));
+          cv.width = 0; cv.height = 0; // release the canvas promptly
+          if (!blob) throw new Error("Couldn't encode the JPG.");
+          if (keepDetails && exif) {
+            const jb = new Uint8Array(await blob.arrayBuffer());
+            const merged = insertExifSegment(jb, exif.bytes);
+            if (merged !== jb) blob = new Blob([merged], { type: "image/jpeg" });
+          }
+          return { blob, usedMode, w: outW, h: outH };
+        } finally {
+          if (bmp && bmp.close) bmp.close();
+        }
+      }
+
+      function friendlyErr(e) {
+        const m = (e && e.message) || "";
+        return m.indexOf("Not a camera RAW") === 0 || m.indexOf("No embedded JPEG") === 0 || m.indexOf("Couldn't") === 0
+          ? m : "Couldn't read this file.";
+      }
+
+      async function run() {
+        if (running) return;
+        listWrap.innerHTML = "";
+        out.innerHTML = "";
+        if (!files.length) {
+          listWrap.append(H.el("div", "error", "Choose at least one RAW file first."));
+          return;
+        }
+        running = true; cancelled = false;
+        convertBtn.disabled = true;
+        const mode = modeSel.value;
+        const q = Math.min(100, Math.max(1, +quality.value || 92)) / 100;
+        const keepDetails = keep.checked;
+        const usedNames = new Map();
+        const successes = [];
+        let done = 0, failed = 0;
+        for (const file of files) { // sequential on purpose: one photo in memory at a time
+          if (cancelled) break;
+          progress.textContent = "Converting " + (done + failed + 1) + " of " + files.length + "…";
+          const rowEl = H.el("div", "raw-row", "⏳ " + file.name);
+          listWrap.append(rowEl);
+          try {
+            const { blob, usedMode, w, h } = await convertOne(file, mode, keepDetails, q);
+            const base = file.name.replace(/\.[^.]+$/, "");
+            let outName = base + ".jpg";
+            if (usedNames.has(outName)) {
+              const n = usedNames.get(outName) + 1;
+              usedNames.set(outName, n);
+              outName = base + "-" + n + ".jpg";
+            } else usedNames.set(outName, 0);
+            successes.push({ name: outName, blob });
+            rowEl.textContent = "";
+            rowEl.append(
+              H.el("span", null, "✓ " + outName + " (" + w + " × " + h + ", " + usedMode + ", " + Math.max(1, Math.round(blob.size / 1024)) + " KB) "),
+              H.download(blob, outName)
+            );
+            done++;
+          } catch (e) {
+            rowEl.textContent = "";
+            rowEl.append(H.el("span", "error", "✗ " + file.name + " — " + friendlyErr(e)));
+            failed++;
+          }
+        }
+        progress.textContent = (cancelled ? "Cancelled. " : "Done: ") + done + " converted" + (failed ? ", " + failed + " failed" : "") + ".";
+        if (successes.length >= 2) {
+          const zip = new JSZip();
+          successes.forEach((s) => zip.file(s.name, s.blob));
+          const zipBlob = await zip.generateAsync({ type: "blob" });
+          const zipWrap = H.el("div", "raw-zip");
+          zipWrap.append(H.download(zipBlob, "raw-to-jpg.zip"));
+          out.append(zipWrap);
+        }
+        running = false;
+        convertBtn.disabled = false;
+      }
+
+      const convertBtn = H.button("Convert all", () => run());
+      const cancelBtn = H.button("Cancel", () => { cancelled = true; }, true);
+      c.append(
+        H.dropzone({ accept: ".arw,.nef,.cr2,.cr3,.raf,.orf,.rw2,.pef,.dng", multiple: true, label: "Drop RAW files (.arw .nef .cr2 .cr3 .raf .orf .rw2 .pef .dng) here or click to choose", onFiles: (arr) => { files = arr; } }),
+        H.row(H.el("label", null, "Mode:"), modeSel, H.el("label", null, "JPG quality (%):"), quality, keepLabel),
+        H.el("p", "note", "Speed / quality, fastest first: Preview uses the JPEG the camera embedded in the file — instant, but smaller (often ~1600 px); if a file has no embedded preview it falls back to a quick half-resolution develop. Fast develops the sensor data at 1/4 size, Balanced at 1/2 size, Full at full resolution — a 50 MP photo at Full takes seconds and ~1 GB of memory. If a develop fails for a file, the preview is used instead and the row says so."),
+        H.el("p", "note", "Keeping photo details includes location when it's in the photo — untick for a clean copy. Canon CR3 and Fujifilm RAF (X-Trans) need Full quality; they have no TIFF preview to extract."),
         H.row(convertBtn, cancelBtn),
         progress,
         listWrap,
