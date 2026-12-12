@@ -3,10 +3,15 @@
 Status: **Requested by Anand Dec 12, 2026; v1 built on
 `feature/passport-photo` for review. Not merged, not released.**
 The request: make a passport-size photo from a selfie, with the user
-choosing which country's passport-photo rules to follow.
+choosing which country's passport-photo rules to follow. Later the same
+day Anand authorized automatic background fixing ("fix background
+automatically if needed, so user does not have to obsess about
+background"), implemented on the same branch (§5, §9).
 
-ToolCrate is source-available under BSL 1.1 for v0.5.0 onward. This tool
-adds no dependency and no model weights.
+ToolCrate is source-available under BSL 1.1 for v0.5.0 onward. The base
+tool adds no dependency and no model weights; background fixing uses an
+opt-in model pack that is downloaded once with explicit consent,
+SHA-256-verified and cached — never bundled, never fetched silently.
 
 ---
 
@@ -22,8 +27,9 @@ adds no dependency and no model weights.
 | Keywords | `passport photo selfie visa oci id photo country print sheet` |
 
 The user chooses a country/document preset, drops in one selfie or
-portrait, aligns the crown and chin to the preset's guides, checks the
-background warning, then downloads:
+portrait, aligns the crown and chin to the preset's guides (manually or
+with face auto-position), optionally fixes the background to the
+preset's required colour, then downloads:
 
 1. one photo at the preset's exact pixel size with print-density
    metadata; and/or
@@ -148,51 +154,63 @@ Warnings are shown when:
 
 ### Automatic positioning
 
-There is no existing face-detection model in ToolCrate, and v1 does not
-bundle one. Where the platform itself provides the Shape Detection
-`FaceDetector` API, the GUI offers **Auto-position** as an initial
-guess only. Chrome still treats face detection in that API as
-experimental, and Firefox/Safari/WebKitGTK do not provide it, so it will
-be absent in much of ToolCrate's Tauri surface; the button simply does
-not appear there. A face bounding box is not a chin-to-crown measurement
-(it usually excludes some hair), so the result is explicitly a starting
-point and manual adjustment remains available and necessary.
+Auto-position is an initial guess; manual adjustment remains available
+and necessary (a face box is not a chin-to-crown measurement — it
+usually excludes some hair, so crown/head height are estimated).
 
-The CLI has no face detector. It defaults to a centre crop and accepts
-`--zoom`, `--center-x` and `--center-y` so a scripted user can reproduce
-a framing chosen in the GUI. It takes one input: framing is per-person,
-so a bulk mode that applied one crop to many different selfies would
-manufacture non-compliant photos at scale. Bulk is deliberately out of
-v1.
+- With the model pack cached (§9), **YuNet** detects the face and five
+  landmarks on-device and frames the crop to the preset's guides. This
+  is also the CLI's `--auto-position`.
+- Without the pack, the GUI falls back to the platform Shape Detection
+  `FaceDetector` API where it exists (Chrome treats it as experimental;
+  Firefox/Safari/WebKitGTK do not provide it).
+- With neither, Auto-position offers the model-pack download consent;
+  declining leaves manual framing.
 
-## 5. Background: warn, do not replace (v1)
+The CLI defaults to a centre crop and accepts `--zoom`, `--center-x`
+and `--center-y` so a scripted user can reproduce a framing chosen in
+the GUI. It takes one input: framing is per-person, so a bulk mode that
+applied one crop to many different selfies would manufacture
+non-compliant photos at scale. Bulk is deliberately out.
 
-v1 does **not** remove or replace the background. Replacing it badly —
-hair fringes, glasses, earrings, head coverings — can make a photo less
-acceptable, and several authorities forbid altered images.
+## 5. Background: warn, and optionally fix
 
-Instead, a small pure heuristic samples the top and upper-side border
-regions of the selected crop and reports:
+Two layers:
 
-- median background colour and luminance;
-- variation across the sampled border (a proxy for shadows, texture and
-  clutter);
-- whether the colour fits the preset's background kind (for example,
-  white/off-white, cream/light grey, neutral grey, or light-but-not-
-  white).
+1. **Warning (always on, no download).** A small pure heuristic samples
+   the top and upper-side border regions of the selected crop and
+   reports median colour/luminance, variation across the sampled border
+   (a proxy for shadows, texture and clutter), and whether the colour
+   fits the preset's background kind. It is a warning, not a verdict:
+   hair or shoulders touching the sampled border can fool it.
+2. **Fix (opt-in model pack, §9).** "Fix background" runs MODNet
+   portrait matting on-device and composites the person onto the
+   preset's required background colour, stored per preset as data:
 
-This is a warning, not a verdict: hair or shoulders touching the sampled
-border can fool it, and a plain-looking sample does not prove the whole
-background is acceptable. The UI says to retake against the specified
-plain background when warned.
+   | Presets | Composite colour |
+   |---|---|
+   | US, India passport, India visa, Canada, China, Australia | white `rgb(255,255,255)` |
+   | UK | cream/light grey `rgb(232,230,224)` |
+   | Germany | neutral light grey `rgb(211,211,211)` |
+   | France | light blue-grey `rgb(220,225,232)` — white is forbidden |
+   | India OCI | light grey `rgb(219,222,226)` — not white |
 
-### Future background replacement — research summary
+   Every composite colour passes that preset's own background check
+   (tested). The matte is refined before compositing: alpha remap
+   removes background haze and shrinks the matte a touch to hide colour
+   fringe, then a small feather blur. Changing country after fixing
+   re-composites the same matte onto the new colour — no re-inference.
+   A "Use fixed background" toggle compares before/after; export uses
+   whichever is selected.
 
-Background replacement is a separate decision, not a silent v1 feature.
-The credible local options and their costs are assessed in §9 after
-checking model/runtime size and code + weights licensing. Any future
-implementation must be lazy-loaded only by this tool, work offline, and
-state that some authorities reject altered photos.
+Guardrails, in the UI and in CLI `--json` warnings: some authorities
+reject digitally altered photos/backgrounds (and France/Canada/Germany
+already restrict the submission channel, §2); background fixing does
+not repair shadows on the face, lighting, glasses glare or expression;
+hair edges and thin glasses frames are the model's call — there is no
+manual touch-up brush in this version, so compare with the original
+before submitting. Declining the download leaves exactly the manual
+flow plus the warning.
 
 ## 6. Export and print sheet
 
@@ -249,10 +267,12 @@ One core, three front-ends, per `ADDING_TOOLS.md`:
 
 | File | Change |
 |---|---|
-| `tools/tools-image.js` | Preset table + pure core (geometry, crop, background heuristic, sheet layout/composition, JPG/PNG density writers), CLI descriptor, GUI render |
+| `tools/tools-image.js` | Preset table (incl. composite background colour) + pure core (geometry, crop, background heuristic, matte refine/composite, tensor prep, YuNet decode, model-pack manifest, sheet layout/composition, JPG/PNG density writers), CLI descriptor, GUI render (consent panel, Cache Storage pack cache, worker inference) |
+| `cli/passport-model.js` | Node backend: pack cache/download/SHA-256 verification + MODNet/YuNet inference via the pack's own ONNX Runtime WASM |
 | `styles.css` | Preview frame, guide legend and warning styles |
 | `tests/data/passport-selfie.png` | Synthetic portrait fixture (plain light background, drawn head/shoulders) generated by `tests/make-passport-fixture.js` |
-| `tests/passport-photo.js` | Dedicated suite: every preset's dimensions/density, geometry, background cases, sheet layouts, CLI single/sheet/PNG/JSON, byte-limit behaviour |
+| `tests/passport-photo.js` | Dedicated suite: every preset's dimensions/density, geometry, background cases, composite colours vs own heuristic, matte/tensor/YuNet-decode units, pack manifest, sheet layouts, CLI single/sheet/PNG/JSON, byte-limit behaviour, no-consent degradation; real inference when `TOOLCRATE_MODEL_DIR` points at a seeded pack cache |
+| `tests/e2e.js` | …plus: Fix background shows the consent panel with the download size; declining keeps the manual flow exporting |
 | `tests/parity.js` | Passport-photo CLI output independently decoded with sharp |
 | `tests/e2e.js` | Tool count, GUI flow: choose country, upload fixture, export photo + sheet, verify dimensions/density |
 | `tests/mcp.js` | Passport Photo listed and callable through MCP |
@@ -260,81 +280,94 @@ One core, three front-ends, per `ADDING_TOOLS.md`:
 
 The pure core has no DOM access. The GUI uses Canvas for display and
 encoding; the CLI uses the existing pure-JS raster backend. Geometry,
-preset data, background analysis, sheet layout and density metadata are
-shared, so GUI and CLI cannot drift on the compliance numbers.
+preset data, background analysis, matte compositing, tensor prep,
+YuNet decoding, sheet layout and density metadata are shared, so GUI
+and CLI cannot drift on the compliance numbers. Only pack storage and
+inference plumbing differ (Cache Storage + Web Worker vs cache
+directory + Node), both running the identical pinned runtime/models.
 
 Test battery before reporting: dedicated passport suite, conformance,
 parity, CLI e2e, MCP, browser e2e, user-guide `--check`, and
 `npm run build:web`. Any suite that cannot run in this environment is
 reported as not run, with the reason — not silently skipped.
 
-## 9. Background-removal research (future option)
+## 9. Background-removal model pack (implemented)
 
-Checked Dec 12, 2026 against upstream repos/model cards. This is a
-decision for Anand, not part of v1. Headline: a credible local option
-exists under a permissive licence, but it is a model pack plus a new
-runtime — the Wildlife Finder treatment (opt-in download, pinned URL +
-SHA-256, lazy load, licence gate), not a casual bundle.
+Authorized by Anand Dec 12, 2026. The pack is **not bundled**: it is
+downloaded once on explicit consent, every file SHA-256-verified
+against the manifest in the passport core before use, cached locally
+(Cache Storage in the GUI; `~/.cache/toolcrate/passport-model-pack-v1/`
+for the CLI), and inference runs locally — a Web Worker in the GUI
+(single-thread WASM; no cross-origin isolation assumed), Node for the
+CLI. Without the pack, or if the user declines, the tool is exactly
+the manual flow. Total download **28,120,018 bytes (26.8 MiB)**, shown
+to the user before fetching.
 
-| Option | Model size | Runtime in browser/Tauri | Code / weights licence | Passport-quality notes |
-|---|---|---|---|---|
-| **MODNet** | 25.9 MB fp32, **13.0 MB fp16**, 6.6 MB quantized | ONNX Runtime Web, WASM CPU in a worker (512 px short side); budget roughly another 12–15 MB for the runtime build, to be verified against a pinned build | **Apache-2.0 / Apache-2.0** (upstream covers code, models and demos) | Purpose-built trimap-free portrait matting; soft alpha, best hair strands of the small models. Thin glasses frames can erode and lenses go transparent — needs testing; avoid WebGPU by default (reported patchy coverage) and avoid int8 until validated |
-| MediaPipe SelfieSegmenter | ~0.25 MB fp16 at 256×256; multiclass 16.4 MB | MediaPipe Tasks Vision WASM + WebGL | Apache-2.0 / Apache-2.0 | Binary mask at 256 px → blocky hair edges at print size; multiclass can classify glasses as accessories. Good for preview/blur, weak as a final matte; also a second runtime beside ONNX |
-| U-2-Net / u2netp | u2netp 4.6 MB; full/human-seg 176 MB each | ONNX Runtime Web, 320×320 | Apache-2.0 / Apache-2.0 | Salient-object segmentation, not portrait matting: harder edges, hair clumps, can clip shoulders. Better suited to a general "Remove Background" tool |
-| RMBG-1.4 / 2.0 (BRIA) | ~176 MB fp32, ~42–45 MB quantized; 2.0 ~1 GB | ONNX Runtime Web | Weights **non-commercial** (custom BRIA licence; 2.0 CC BY-NC 4.0) | Excellent edges, irrelevant under that licence. **Reject** for a BSL product unless buying a BRIA licence |
-| BiRefNet lite | 114.5 MB fp16, 224 MB fp32 | ONNX Runtime Web, realistically WebGPU | MIT / MIT (verify exact checkpoint) | Best fine-hair quality of the permissive set, but a huge pack with Android memory risk. Possible later desktop-only "HD" pack |
-| PP-MattingV2 | Small STDC1 human model, 512 px ONNX exports | ONNX Runtime Web | Apache-2.0 / Apache-2.0 | Credible portrait matting, less browser-proven than MODNet; fallback candidate |
-| @imgly/background-removal | ISNet fp16 ~90–100 MB first download | ONNX Runtime Web bundled | **AGPL-3.0** library | **Reject** — incompatible with the vendored-libs posture |
+| File | Bytes | Source (pinned) | Licence (verified Dec 12, 2026) |
+|---|---|---|---|
+| `ort.wasm.min.js` | 53,796 | jsDelivr `onnxruntime-web@1.31.1` | MIT (package.json) |
+| `ort-wasm-simd-threaded.wasm` | 14,848,852 | jsDelivr `onnxruntime-web@1.31.1` | MIT |
+| `ort-wasm-simd-threaded.mjs` | 24,738 | jsDelivr `onnxruntime-web@1.31.1` | MIT |
+| `modnet-fp16.onnx` | 12,984,781 | Hugging Face `Xenova/modnet` @ `fa2fa546…`, `onnx/model_fp16.onnx` | Apache-2.0 — upstream MODNet README: "The code, models, and demos in this repository … are released under the Apache License 2.0"; conversion card also Apache-2.0 |
+| `yunet-2023mar.onnx` | 232,589 | GitHub `opencv/opencv_zoo` @ `48b10fa5…`, `face_detection_yunet_2023mar.onnx` | MIT (model directory LICENSE, © Shiqi Yu) |
 
-Face positioning in the same future pack: **YuNet** (OpenCV Zoo) is
-0.23 MB ONNX, MIT code and weights, runs on the same ONNX Runtime Web,
-and returns a face box plus five landmarks (eyes, nose, mouth corners) —
-enough for eye-line, tilt and initial crop geometry. Crown/chin still
-need estimation plus the manual guides. MediaPipe Face Landmarker
-(3.76 MB, 478 landmarks) is more precise but adds the second runtime.
+SHA-256 for each file lives in `PASSPORT_MODEL_PACK` in
+`tools/tools-image.js` and was computed from the downloaded bytes;
+CDN copies were checked byte-identical to the npm tarball for the
+runtime files. All three hosts serve CORS `*`, so the GUI fetch works
+from the app origin. The runtime is part of the opt-in pack rather
+than vendored: at ~14.9 MB it would bloat every installer (and this
+repo) for a feature many users will never enable; SHA-256 pinning
+gives the downloaded code the same integrity as a vendored copy.
 
-Recommended future shape, if Anand approves it:
+Inference details:
 
-1. Opt-in model pack (~13.3 MB: MODNet fp16 + YuNet), pinned URL +
-   SHA-256, cached locally; without it the tool degrades to exactly the
-   v1 manual flow. Vendor ONNX Runtime Web directly; no Transformers.js.
-2. WASM CPU in a worker as the baseline for every Tauri webview;
-   WebGPU only after per-model validation. Threaded WASM needs
-   cross-origin isolation in browser builds, so single-thread speed
-   (seconds per still photo) must be acceptable.
-3. Matte post-processing is where quality is won: guided-filter upscale
-   of the alpha to full resolution, erode/feather controls, colour-spill
-   decontamination at hair edges, and a manual add/remove brush — no
-   model here is reliable enough on flyaway hair/glasses to skip it.
-4. Guardrails in the UI: background replacement does not fix lighting,
-   shadows or glasses glare, and some authorities reject altered
-   photos; the original-background warning stays.
+- MODNet: input short side 512 (multiples of 32, long side capped at
+  1024), RGB normalized `(v/255 − 0.5) / 0.5`; alpha upscaled
+  bilinearly to full resolution, refined (§5), composited. Measured
+  on the synthetic fixture in Node, single-thread WASM: session create
+  ~1.1 s, matte ~3.2 s at 512×640.
+- YuNet: fixed 640×640 input, BGR 0–255 (OpenCV Zoo demo convention);
+  pure-JS decode of strides 8/16/32 (score = √(cls·obj), threshold
+  0.4) to box + 5 landmarks. ~65 ms on the fixture. The synthetic
+  fixture scores 0.485 — flat shapes are not a face; real selfies
+  score far higher, and the threshold is deliberately permissive
+  because only the best detection is used and framing stays manual.
+- Matte quality, honestly: MODNet is purpose-built trimap-free
+  portrait matting with soft alpha — the best hair strands of the
+  small permissive models. Known weak spots: thin glasses frames can
+  erode, lenses go transparent, flyaway hair against a busy background
+  can fringe. The alpha remap + feather hides most colour spill; there
+  is no manual brush yet, and no colour-decontamination pass. Verified
+  end-to-end on the synthetic fixture (exact preset colour in the
+  corners, spread 0); **not yet validated on real portraits** (curly/
+  flyaway hair, glasses, head coverings, dark hair on dark background)
+  — that check is owed before this is announced as more than a
+  convenience.
 
-No hands-on benchmark was run for this design. Before committing, test
-MODNet fp16 vs u2netp vs MediaPipe on real portraits (curly/flyaway
-hair, glasses, head coverings, dark hair on dark background) at passport
-crop size.
+Alternatives considered and rejected (research Dec 12, 2026):
+RMBG/BRIA weights are non-commercial; IMG.LY is AGPL; MediaPipe selfie
+segmentation is a blocky 256 px binary mask (and a second runtime);
+U-2-Net is salient-object segmentation with harder edges and clipped
+shoulders; BiRefNet lite has the best hair quality but a 114.5 MB fp16
+pack — a possible later desktop-only "HD" pack. PP-MattingV2
+(Apache-2.0) is the fallback candidate if MODNet quality disappoints.
 
-Sources: [MODNet](https://github.com/ZHKKKe/MODNet) and
-[ONNX file sizes](https://huggingface.co/Xenova/modnet);
-[MediaPipe Image Segmenter](https://developers.google.com/edge/mediapipe/solutions/vision/image_segmenter);
-[U-2-Net](https://github.com/xuebinqin/U-2-Net);
-[RMBG-1.4 model card](https://huggingface.co/briaai/RMBG-1.4);
-[ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html);
-[Shape Detection API status](https://developer.chrome.com/docs/capabilities/shape-detection);
-[YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet);
-[PP-MattingV2 ONNX notes](https://huggingface.co/t04glovern/ppmattingv2-human-onnx).
+## 10. Honest limits
 
-## 10. Honest v1 limits
-
-- No background replacement; a non-compliant background must be retaken.
-- No bundled face detector; auto-position only where the platform
-  provides `FaceDetector`, and always as a starting guess.
-- Manual alignment decides compliance. The guides make the official
-  geometry visible, but the tool cannot verify expression, gaze,
-  glasses glare, head coverings, shadows on the face, recency, or
-  whether the photo is unaltered.
+- Background fixing needs the one-time 26.8 MiB opt-in download;
+  declining (or being offline) leaves the manual flow + warning.
+- A replaced background is a digitally altered photo: some authorities
+  reject those outright, and France/Canada/Germany restrict the
+  submission channel regardless (§2). The tool warns; the user decides.
+- Matte quality is the model's call: flyaway hair, thin glasses
+  frames, earrings and head coverings can fringe or erode. No manual
+  touch-up brush yet; compare with the original (toggle provided).
+- Auto-position is a starting guess from a face box, not a
+  chin-to-crown measurement. Manual alignment decides compliance.
+- The tool cannot verify expression, gaze, glasses glare, shadows on
+  the face, recency, or that an un-fixed photo is unaltered.
 - Children/infant rules differ (for example Germany's 50–80% face
-  height) and are not separate presets in v1.
+  height) and are not separate presets.
 - Country rules change. The preset table carries source URLs so a stale
   rule can be checked and updated as data.

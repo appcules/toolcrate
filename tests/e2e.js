@@ -1007,6 +1007,38 @@ async function waitDownload(namePart, timeout = 15000) {
   });
 
 
+  await gotoTool("passport-photo");
+  await t("Passport Photo: Fix background asks consent with size; declining keeps manual flow", async () => {
+    // Same-hash navigation may keep the previous test's UK/sheet state.
+    await page.$eval("#toolBody .passport-country", (e) => {
+      e.value = "us";
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.$eval("#toolBody .passport-sheet", (e) => { e.value = "none"; });
+    await upload([path.join(DATA, "passport-selfie.png")]);
+    await page.waitForSelector("#toolBody .passport-fix-background", { timeout: 10000 });
+    await clickBtn("Fix background");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .passport-consent");
+      return el && el.style.display !== "none" && el.textContent.includes("MiB") &&
+        el.textContent.includes("never uploaded");
+    }, { timeout: 10000 });
+    const consent = await page.$eval("#toolBody .passport-consent", (e) => e.textContent);
+    assert(/26\.\d MiB/.test(consent), "consent size: " + consent);
+    await clickBtn("Not now");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .passport-consent");
+      return el && el.style.display === "none";
+    }, { timeout: 10000 });
+    clearDownloads();
+    await clickBtn("Make passport photo");
+    await page.waitForSelector("#toolBody a.dl", { timeout: 10000 });
+    await clickDownloadNamed("passport-selfie-passport-us.jpg");
+    const f = await waitDownload("passport-selfie-passport-us.jpg");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 600 && meta.height === 600, "manual export after decline " + meta.width + "x" + meta.height);
+  });
+
   await browser.close();
   server.close();
   const fails = results.filter(([s]) => s === "FAIL");

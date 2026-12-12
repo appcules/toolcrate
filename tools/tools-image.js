@@ -1155,55 +1155,66 @@
   // adding a country is adding a row. Geometry, background heuristic,
   // sheet layout/composition and density metadata are pure core code
   // shared by GUI, CLI and MCP; only decode/encode engines differ
-  // (Canvas in the GUI, the raster backend in the CLI). v1 does not
-  // replace backgrounds and bundles no face model.
+  // (Canvas in the GUI, the raster backend in the CLI). Background
+  // replacement + face auto-position use an opt-in model pack that is
+  // downloaded once, SHA-256-verified and cached — never bundled.
   const PASSPORT_PRESETS = [
     { id: "us", label: "United States — passport", widthMm: 50.8, heightMm: 50.8, outputWidth: 600, outputHeight: 600, dpi: 300,
       headMinMm: 25, headMaxMm: 35, targetHeadMm: 30, crownTopMm: 5, eyeFromBottomMm: [28.6, 34.9],
       backgroundKind: "white", backgroundLabel: "white or off-white, without shadows, texture or lines",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       sourceUrl: "https://travel.state.gov/content/travel/en/passports/how-apply/photos.html" },
     { id: "india-passport", label: "India — passport", widthMm: 35, heightMm: 45, outputWidth: 630, outputHeight: 810, dpi: 457,
       headMinMm: 36, headMaxMm: 38.3, targetHeadMm: 37.1, crownTopMm: 2.5,
       backgroundKind: "white", backgroundLabel: "white",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "Exports the official 630×810 px upload size; the print sheet places it at 35×45 mm.",
       sourceUrl: "https://www.cgiauckland.gov.in/page/specifications-for-the-passport-photos/" },
     { id: "india-oci", label: "India — OCI", widthMm: 51, heightMm: 51, outputWidth: 602, outputHeight: 602, dpi: 300,
       headMinMm: 40.8, headMaxMm: 40.8, targetHeadMm: 40.8, crownTopMm: 4, maxBytes: 200 * 1024,
       backgroundKind: "light-not-white", backgroundLabel: "plain light colour, not white, no border",
+      backgroundColor: [219, 222, 226], backgroundColorLabel: "light grey (not white)",
       note: "JPEG must be 200×200 to 900×900 px and at most 200 KB; quality is reduced automatically to fit.",
       sourceUrl: "https://www.cgiedinburgh.gov.in/content/OCI-FAQ-1.pdf" },
     { id: "india-visa", label: "India — regular visa", widthMm: 50.8, heightMm: 50.8, outputWidth: 600, outputHeight: 600, dpi: 300,
       headMinMm: 25, headMaxMm: 35, targetHeadMm: 30, crownTopMm: 5, minBytes: 10 * 1024, maxBytes: 300 * 1024,
       backgroundKind: "white-or-light", backgroundLabel: "plain light-coloured or white, no shadows or border",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "JPEG must be 10–300 KB; quality is reduced automatically to fit the upper limit.",
       sourceUrl: "https://indianvisaonline.gov.in/visa/instruction.html" },
     { id: "uk", label: "United Kingdom — passport", widthMm: 35, heightMm: 45, outputWidth: 413, outputHeight: 531, dpi: 300,
       headMinMm: 29, headMaxMm: 34, targetHeadMm: 31.5, crownTopMm: 5,
       backgroundKind: "cream-grey", backgroundLabel: "plain cream or light grey, with clear contrast",
+      backgroundColor: [232, 230, 224], backgroundColorLabel: "cream/light grey",
       sourceUrl: "https://www.gov.uk/photos-for-passports/print" },
     { id: "germany", label: "Germany — passport (Schengen)", widthMm: 35, heightMm: 45, outputWidth: 413, outputHeight: 531, dpi: 300,
       headMinMm: 32, headMaxMm: 36, targetHeadMm: 34, crownTopMm: 4,
       backgroundKind: "neutral-grey", backgroundLabel: "shadow-free single colour contrasting with face and hair; light, ideally neutral grey",
+      backgroundColor: [211, 211, 211], backgroundColorLabel: "neutral light grey",
       note: "In Germany the photo is normally captured/transmitted electronically by the authority or a service provider.",
       sourceUrl: "https://www.gesetze-im-internet.de/passv_2007/__16.html" },
     { id: "france", label: "France — passport / ID (Schengen)", widthMm: 35, heightMm: 45, outputWidth: 413, outputHeight: 531, dpi: 300,
       headMinMm: 32, headMaxMm: 36, targetHeadMm: 34, crownTopMm: 4,
       backgroundKind: "light-not-white", backgroundLabel: "plain light colour — white background is forbidden",
+      backgroundColor: [220, 225, 232], backgroundColorLabel: "light blue-grey (not white)",
       note: "Head height excludes hair. France requires a photo by an authorised photographer or approved booth.",
       sourceUrl: "https://www.justice.fr/fiche/photo-fournir-titre-identite-passeport-carte-identite" },
     { id: "canada", label: "Canada — passport", widthMm: 50, heightMm: 70, outputWidth: 591, outputHeight: 827, dpi: 300,
       headMinMm: 31, headMaxMm: 36, targetHeadMm: 33.5, crownTopMm: 8,
       backgroundKind: "white-or-light", backgroundLabel: "plain white or light-coloured",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "Canada requires a commercial photographer/studio; home prints are not accepted for the in-person/by-mail route.",
       sourceUrl: "https://www.canada.ca/en/immigration-refugees-citizenship/services/canadian-passports/photos.html" },
     { id: "china", label: "China — passport", widthMm: 33, heightMm: 48, outputWidth: 390, outputHeight: 567, dpi: 300,
       headMinMm: 28, headMaxMm: 33, targetHeadMm: 30.5, crownTopMm: 4, headWidthMm: [15, 22],
       backgroundKind: "white", backgroundLabel: "white, no shadows",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "Crown must be 3–5 mm below the top edge, with at least 7 mm below the chin; head width 15–22 mm.",
       sourceUrl: "https://us.china-embassy.gov.cn/lsfw/zj/hzlxz/201903/t20190309_5098803.htm" },
     { id: "australia", label: "Australia — passport", widthMm: 35, heightMm: 45, outputWidth: 413, outputHeight: 531, dpi: 300,
       headMinMm: 32, headMaxMm: 36, targetHeadMm: 34, crownTopMm: 4,
       backgroundKind: "white-or-light", backgroundLabel: "plain white or light grey, contrasting with the face",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "Official size is a range (35–40 × 45–50 mm); this exports 35×45 mm. Prints must be dye-sublimation on heavy-weight glossy paper (minimum 200 gsm).",
       sourceUrl: "https://www.passports.gov.au/PhotoGuidelines" },
   ];
@@ -1312,6 +1323,178 @@
       messages,
       sample: { r: Math.round(r), g: Math.round(g), b: Math.round(b), luminance: Math.round(lum), spread: Math.round(spread) },
     };
+  }
+  // ---- Background fix: opt-in model pack (design-passport-photo.md §9) ----
+  // Nothing here is bundled with the app. On explicit user consent the
+  // pack is downloaded once from the pinned URLs below, every file is
+  // SHA-256-verified before use, and it is cached locally (Cache Storage
+  // in the GUI, a cache directory for the CLI). Without the pack the
+  // tool is exactly the v1 manual flow. Licences verified Dec 12, 2026:
+  // MODNet code+models Apache-2.0 (upstream README), Xenova ONNX
+  // conversion card Apache-2.0, YuNet MIT (opencv_zoo model dir),
+  // ONNX Runtime Web MIT.
+  const PASSPORT_MODEL_PACK = {
+    id: "passport-model-pack-v1",
+    files: [
+      { id: "ort-js", name: "ort.wasm.min.js", bytes: 53796,
+        url: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.js",
+        sha256: "b8a78c408c40da65fdc8ba0846f7b2948e92a4c6d6b23cc8e4165e428ad95443",
+        license: "MIT", what: "ONNX Runtime Web 1.31.1 (WASM loader)" },
+      { id: "ort-wasm", name: "ort-wasm-simd-threaded.wasm", bytes: 14848852,
+        url: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm",
+        sha256: "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+        license: "MIT", what: "ONNX Runtime Web 1.31.1 (WASM engine)" },
+      { id: "ort-glue", name: "ort-wasm-simd-threaded.mjs", bytes: 24738,
+        url: "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.mjs",
+        sha256: "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+        license: "MIT", what: "ONNX Runtime Web 1.31.1 (WASM glue)" },
+      { id: "modnet", name: "modnet-fp16.onnx", bytes: 12984781,
+        url: "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model_fp16.onnx",
+        sha256: "25f165da9bfd30830a575f1f0490f1acd995975cb349bc02f3d79332e1fe5cf6",
+        license: "Apache-2.0", what: "MODNet portrait-matting model (fp16 ONNX)" },
+      { id: "yunet", name: "yunet-2023mar.onnx", bytes: 232589,
+        url: "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+        sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+        license: "MIT", what: "YuNet face detector (2023mar ONNX)" },
+    ],
+  };
+  PASSPORT_MODEL_PACK.totalBytes = PASSPORT_MODEL_PACK.files.reduce((n, f) => n + f.bytes, 0);
+  // MODNet input geometry: short side 512, both sides multiples of 32,
+  // long side capped at 1024 so a tall selfie cannot blow up memory.
+  function passportModnetInputSize(iw, ih) {
+    let scale = 512 / Math.min(iw, ih);
+    if (Math.max(iw, ih) * scale > 1024) scale = 1024 / Math.max(iw, ih);
+    const snap = (v) => Math.max(32, Math.round(v / 32) * 32);
+    return { width: snap(iw * scale), height: snap(ih * scale) };
+  }
+  // RGBA -> NCHW Float32 tensor data (bilinear resize).
+  // mode "modnet": RGB, (v/255 - 0.5) / 0.5. mode "yunet": BGR, raw 0-255
+  // (the channel order/values OpenCV Zoo's demo feeds the model).
+  function passportRgbaToTensor(img, tw, th, mode) {
+    const out = new Float32Array(3 * tw * th);
+    const plane = tw * th;
+    for (let y = 0; y < th; y++) {
+      const sy = passportClamp((y + 0.5) * img.height / th - 0.5, 0, img.height - 1);
+      const y0 = Math.floor(sy), y1 = Math.min(img.height - 1, y0 + 1), fy = sy - y0;
+      for (let x = 0; x < tw; x++) {
+        const sx = passportClamp((x + 0.5) * img.width / tw - 0.5, 0, img.width - 1);
+        const x0 = Math.floor(sx), x1 = Math.min(img.width - 1, x0 + 1), fx = sx - x0;
+        for (let c = 0; c < 3; c++) {
+          const px = (xx, yy) => img.data[(yy * img.width + xx) * 4 + c];
+          const v = (px(x0, y0) * (1 - fx) + px(x1, y0) * fx) * (1 - fy) +
+                    (px(x0, y1) * (1 - fx) + px(x1, y1) * fx) * fy;
+          const ch = mode === "yunet" ? 2 - c : c;
+          out[ch * plane + y * tw + x] = mode === "yunet" ? v : (v / 255 - 0.5) / 0.5;
+        }
+      }
+    }
+    return out;
+  }
+  // Bilinear resize of a single-channel alpha matte (Float32, 0..1).
+  function passportResizeAlpha(alpha, sw, sh, dw, dh) {
+    const out = new Float32Array(dw * dh);
+    for (let y = 0; y < dh; y++) {
+      const sy = passportClamp((y + 0.5) * sh / dh - 0.5, 0, sh - 1);
+      const y0 = Math.floor(sy), y1 = Math.min(sh - 1, y0 + 1), fy = sy - y0;
+      for (let x = 0; x < dw; x++) {
+        const sx = passportClamp((x + 0.5) * sw / dw - 0.5, 0, sw - 1);
+        const x0 = Math.floor(sx), x1 = Math.min(sw - 1, x0 + 1), fx = sx - x0;
+        out[y * dw + x] =
+          (alpha[y0 * sw + x0] * (1 - fx) + alpha[y0 * sw + x1] * fx) * (1 - fy) +
+          (alpha[y1 * sw + x0] * (1 - fx) + alpha[y1 * sw + x1] * fx) * fy;
+      }
+    }
+    return out;
+  }
+  // Matte tidy-up: remap alpha so faint background haze goes fully
+  // transparent and the solid foreground goes fully opaque (this also
+  // shrinks the matte a touch, hiding colour fringe), then a small box
+  // blur to feather the edge. No brush in this version — flyaway hair
+  // and thin glasses frames remain the model's call.
+  function passportRefineAlpha(alpha, w, h) {
+    const remapped = new Float32Array(alpha.length);
+    for (let i = 0; i < alpha.length; i++) {
+      remapped[i] = passportClamp((alpha[i] - 0.12) / 0.76, 0, 1);
+    }
+    const r = Math.max(1, Math.round(Math.min(w, h) / 600));
+    const tmp = new Float32Array(alpha.length);
+    const out = new Float32Array(alpha.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sum = 0, n = 0;
+        for (let dx = -r; dx <= r; dx++) {
+          const xx = passportClamp(x + dx, 0, w - 1);
+          sum += remapped[y * w + xx]; n++;
+        }
+        tmp[y * w + x] = sum / n;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let sum = 0, n = 0;
+        for (let dy = -r; dy <= r; dy++) {
+          const yy = passportClamp(y + dy, 0, h - 1);
+          sum += tmp[yy * w + x]; n++;
+        }
+        out[y * w + x] = sum / n;
+      }
+    }
+    return out;
+  }
+  // Composite the person (alpha matte, same size as img) onto a solid
+  // background colour. Returns a new RGBA image; the original is kept
+  // by the caller for the before/after toggle.
+  function passportCompositeBackground(img, alpha, color) {
+    const out = new Uint8ClampedArray(img.width * img.height * 4);
+    for (let i = 0, p = 0; p < img.width * img.height; i += 4, p++) {
+      const a = passportClamp(alpha[p], 0, 1);
+      out[i] = Math.round(img.data[i] * a + color[0] * (1 - a));
+      out[i + 1] = Math.round(img.data[i + 1] * a + color[1] * (1 - a));
+      out[i + 2] = Math.round(img.data[i + 2] * a + color[2] * (1 - a));
+      out[i + 3] = 255;
+    }
+    return { data: out, width: img.width, height: img.height };
+  }
+  // Decode YuNet raw outputs (strides 8/16/32 on a 640x640 input) to the
+  // best face in source-image pixels: box + 5 landmarks (eyes, nose,
+  // mouth corners). Returns null below the score threshold.
+  function passportDecodeYuNet(outputs, srcW, srcH, threshold) {
+    const S = 640;
+    const minScore = threshold == null ? 0.4 : threshold;
+    let best = null;
+    for (const stride of [8, 16, 32]) {
+      const cls = outputs["cls_" + stride], obj = outputs["obj_" + stride];
+      const bbox = outputs["bbox_" + stride], kps = outputs["kps_" + stride];
+      if (!cls || !obj || !bbox || !kps) continue;
+      const cols = S / stride;
+      for (let i = 0; i < cls.length; i++) {
+        const score = Math.sqrt(Math.max(0, cls[i]) * Math.max(0, obj[i]));
+        if (score < minScore || (best && score <= best.score)) continue;
+        const row = Math.floor(i / cols), col = i % cols;
+        const cx = (col + bbox[i * 4]) * stride, cy = (row + bbox[i * 4 + 1]) * stride;
+        const w = Math.exp(bbox[i * 4 + 2]) * stride, h = Math.exp(bbox[i * 4 + 3]) * stride;
+        const landmarks = [];
+        for (let k = 0; k < 5; k++) {
+          landmarks.push({
+            x: (col + kps[i * 10 + k * 2]) * stride / S * srcW,
+            y: (row + kps[i * 10 + k * 2 + 1]) * stride / S * srcH,
+          });
+        }
+        best = {
+          score,
+          box: { x: (cx - w / 2) / S * srcW, y: (cy - h / 2) / S * srcH, width: w / S * srcW, height: h / S * srcH },
+          landmarks,
+        };
+      }
+    }
+    return best;
+  }
+  // The warning that must travel with a digitally replaced background.
+  function passportAlteredWarning(preset) {
+    return "Background was replaced digitally (" + preset.backgroundColorLabel + "). " +
+      "Some authorities reject altered photos — check the rules for " + preset.label +
+      " before submitting, and keep the original photo. Background fixing does not " +
+      "repair shadows on the face, lighting, glasses glare or expression.";
   }
   // Bilinear crop+resize on RGBA, compositing transparency over white
   // (a passport background is never transparent).
@@ -1515,6 +1698,10 @@
     composeSheet: composePassportSheet, setJpegDpi: setPassportJpegDpi,
     setPngDpi: setPassportPngDpi, setImageDpi: setPassportImageDpi,
     warnings: passportWarnings,
+    MODEL_PACK: PASSPORT_MODEL_PACK, modnetInputSize: passportModnetInputSize,
+    rgbaToTensor: passportRgbaToTensor, resizeAlpha: passportResizeAlpha,
+    refineAlpha: passportRefineAlpha, compositeBackground: passportCompositeBackground,
+    decodeYuNet: passportDecodeYuNet, alteredWarning: passportAlteredWarning,
   };
 
   ToolRegistry.register({
@@ -1534,15 +1721,22 @@
         { name: "zoom", kind: "tool", type: "number", default: 1, metavar: "<1-6>", help: "Crop zoom relative to the largest preset-shaped crop (1 = whole frame)." },
         { name: "center-x", kind: "tool", type: "number", default: 50, metavar: "<0-100>", help: "Crop centre, percent of image width." },
         { name: "center-y", kind: "tool", type: "number", default: 42, metavar: "<0-100>", help: "Crop centre, percent of image height." },
+        { name: "fix-background", kind: "tool", type: "boolean", default: false,
+          help: "Replace the background with the preset's required colour (MODNet portrait matting, on-device). Needs the opt-in model pack — see --allow-model-download. Some authorities reject altered photos; a warning is included in the result." },
+        { name: "auto-position", kind: "tool", type: "boolean", default: false,
+          help: "Detect the face (YuNet, on-device) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y. Needs the opt-in model pack." },
+        { name: "allow-model-download", kind: "tool", type: "boolean", default: false,
+          help: "Allow the one-time download of the background-fix model pack (26.8 MiB: ONNX Runtime + MODNet + YuNet) from pinned, SHA-256-verified URLs. Cached locally; offline afterwards. Without this flag nothing is ever downloaded." },
       ],
       examples: [
         "toolcrate passport-photo selfie.jpg --country us -o passport.jpg",
         "toolcrate passport-photo selfie.jpg --country uk --sheet 4x6",
         "toolcrate passport-photo selfie.jpg --country india-oci --out-dir out",
         "toolcrate passport-photo selfie.png --country china --to png --zoom 1.4 --center-y 42",
+        "toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position --allow-model-download",
       ],
       smoke: { argv: ["{DATA}/passport-selfie.png", "--country", "us"] },
-      run(ctx) {
+      async run(ctx) {
         const R = ctx.backends.raster, core = ToolCores["passport-photo"];
         const e = ctx.entries[0];
         const preset = core.preset(ctx.opts.country);
@@ -1552,9 +1746,27 @@
         const exif = extractExif(buf);
         const stored = jpegSofInfo(new Uint8Array(buf), 0, buf.byteLength);
         const orientation = effectiveOrientation(exif, stored, decoded.width, decoded.height);
-        const img = R.applyOrientation(decoded, orientation);
-        const rect = core.cropRect(img.width, img.height, preset, ctx.opts.zoom,
-          passportClamp(ctx.opts.centerX, 0, 100) / 100, passportClamp(ctx.opts.centerY, 0, 100) / 100);
+        let img = R.applyOrientation(decoded, orientation);
+        let zoom = ctx.opts.zoom, centerX = ctx.opts.centerX, centerY = ctx.opts.centerY;
+        let face = null;
+        const modelOpts = { allowDownload: !!ctx.opts.allowModelDownload };
+        if (ctx.opts.autoPosition) {
+          if (!ctx.backends.passportModel) throw new Error("Auto-position is not available in this build.");
+          face = await ctx.backends.passportModel.detectFace(core, img, modelOpts);
+          if (!face) throw new Error("No face detected — frame the photo manually with --zoom/--center-x/--center-y.");
+          const t = core.faceTransform(img.width, img.height, preset, face.box);
+          zoom = t.zoom; centerX = t.centerX * 100; centerY = t.centerY * 100;
+          face = { score: Math.round(face.score * 1000) / 1000, box: face.box, warning: t.warning };
+        }
+        let backgroundFixed = null;
+        if (ctx.opts.fixBackground) {
+          if (!ctx.backends.passportModel) throw new Error("Background fixing is not available in this build.");
+          const alpha = await ctx.backends.passportModel.matte(core, img, modelOpts);
+          img = core.compositeBackground(img, alpha, preset.backgroundColor);
+          backgroundFixed = { applied: true, color: preset.backgroundColor, colorLabel: preset.backgroundColorLabel };
+        }
+        const rect = core.cropRect(img.width, img.height, preset, zoom,
+          passportClamp(centerX, 0, 100) / 100, passportClamp(centerY, 0, 100) / 100);
         const background = core.analyzeBackground(img, preset, rect);
         const photo = core.cropResizeRGBA(img, rect, preset.outputWidth, preset.outputHeight);
         const format = ctx.opts.to;
@@ -1580,6 +1792,8 @@
         const stem = stemOf(e.name) + "-passport-" + preset.id;
         const artifacts = [{ name: stem + "." + format, bytes: encode(photo, preset.dpi, preset.maxBytes) }];
         const warnings = core.warnings(preset, rect, background);
+        if (backgroundFixed) warnings.push(core.alteredWarning(preset));
+        if (face && face.warning) warnings.push(face.warning);
         if (preset.minBytes && artifacts[0].bytes.length < preset.minBytes) {
           warnings.push("File is " + Math.round(artifacts[0].bytes.length / 1024) + " KB, under the " +
             Math.round(preset.minBytes / 1024) + " KB minimum for " + preset.label + ".");
@@ -1601,6 +1815,8 @@
             widthPx: preset.outputWidth, heightPx: preset.outputHeight, dpi: preset.dpi,
             headHeightMm: [preset.headMinMm, preset.headMaxMm],
             background: { status: background.status, sample: background.sample },
+            backgroundFixed,
+            face,
             warnings,
             note: preset.note || null,
             sheet: sheet ? { size: sheet.sheetId, copies: sheet.copies, widthPx: sheet.widthPx, heightPx: sheet.heightPx, dpi: 300 } : null,
@@ -1678,7 +1894,7 @@
       }
       function backgroundFor(rect) {
         if (!imgCanvas || !rect) return null;
-        const key = [preset.id, fname, Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join("|");
+        const key = [preset.id, fname, useFixed && fixedCanvas ? "fixed" : "orig", Math.round(rect.x), Math.round(rect.y), Math.round(rect.width), Math.round(rect.height)].join("|");
         if (key === bgCacheKey) return bgResult;
         const sample = document.createElement("canvas");
         sample.width = 240;
@@ -1686,7 +1902,7 @@
         const sctx = sample.getContext("2d");
         sctx.fillStyle = "#fff";
         sctx.fillRect(0, 0, sample.width, sample.height);
-        sctx.drawImage(imgCanvas, rect.x, rect.y, rect.width, rect.height, 0, 0, sample.width, sample.height);
+        sctx.drawImage(activeCanvas(), rect.x, rect.y, rect.width, rect.height, 0, 0, sample.width, sample.height);
         const pixels = sctx.getImageData(0, 0, sample.width, sample.height);
         bgResult = core.analyzeBackground(
           { data: pixels.data, width: sample.width, height: sample.height }, preset, null);
@@ -1702,7 +1918,7 @@
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         const rect = currentRect();
         if (imgCanvas && rect) {
-          ctx.drawImage(imgCanvas, rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
+          ctx.drawImage(activeCanvas(), rect.x, rect.y, rect.width, rect.height, 0, 0, canvas.width, canvas.height);
         } else {
           ctx.fillStyle = "#667";
           ctx.font = "28px sans-serif";
@@ -1761,6 +1977,7 @@
         if (imgCanvas && rect) {
           const bg = backgroundFor(rect);
           const warnings = core.warnings(preset, rect, bg);
+          if (useFixed && fixedCanvas) warnings.push(core.alteredWarning(preset));
           if (!warnings.length) {
             status.append(H.el("p", "note passport-ok", "✓ Background looks plain and light enough in the sampled edges. Still check expression, gaze, glasses glare and shadows yourself — the tool cannot verify those."));
           } else {
@@ -1787,27 +2004,318 @@
       }
       const autoBtn = H.button("Auto-position", async () => {
         if (!imgCanvas) return;
+        const applyBox = (box) => {
+          const t = core.faceTransform(imgCanvas.width, imgCanvas.height, preset, box);
+          zoom = t.zoom; centerX = t.centerX; centerY = t.centerY;
+          draw();
+          if (t.warning) status.append(H.el("p", "error passport-warning", "⚠ " + t.warning));
+        };
         try {
-          const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
-          const faces = await detector.detect(imgCanvas);
-          if (!faces || !faces.length) {
+          // YuNet from the model pack when it is already cached; the
+          // platform FaceDetector when it exists (no download); else
+          // the consent panel for the pack. Manual framing always works.
+          if (await cachedPackFiles()) {
+            packStatus.textContent = "Detecting face on this device…";
+            const sample = pixelsOf(imgCanvas, 640, 640);
+            const tensor = core.rgbaToTensor(
+              { data: sample.data, width: 640, height: 640 }, 640, 640, "yunet");
+            const outputs = await runModel("yunet", tensor, [1, 3, 640, 640]);
+            packStatus.textContent = "";
+            const face = outputs && core.decodeYuNet(outputs, imgCanvas.width, imgCanvas.height);
+            if (!face) {
+              status.innerHTML = "";
+              status.append(H.el("p", "error", "No face detected — position the photo manually with the guides."));
+              return;
+            }
+            applyBox(face.box);
+            return;
+          }
+          if (window.FaceDetector) {
+            const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+            const faces = await detector.detect(imgCanvas);
+            if (!faces || !faces.length) {
+              status.innerHTML = "";
+              status.append(H.el("p", "error", "No face detected — position the photo manually with the guides."));
+              return;
+            }
+            const box = faces[0].boundingBox;
+            applyBox({ x: box.x, y: box.y, width: box.width, height: box.height });
+            return;
+          }
+          packStatus.textContent = "Detecting face on this device…";
+          const sample = pixelsOf(imgCanvas, 640, 640);
+          const tensor = core.rgbaToTensor(
+            { data: sample.data, width: 640, height: 640 }, 640, 640, "yunet");
+          const outputs = await runModel("yunet", tensor, [1, 3, 640, 640]);
+          packStatus.textContent = "";
+          if (!outputs) return; // declined download
+          const face = core.decodeYuNet(outputs, imgCanvas.width, imgCanvas.height);
+          if (!face) {
             status.innerHTML = "";
             status.append(H.el("p", "error", "No face detected — position the photo manually with the guides."));
             return;
           }
-          const box = faces[0].boundingBox;
-          const t = core.faceTransform(imgCanvas.width, imgCanvas.height, preset,
-            { x: box.x, y: box.y, width: box.width, height: box.height });
-          zoom = t.zoom; centerX = t.centerX; centerY = t.centerY;
-          draw();
-          if (t.warning) status.append(H.el("p", "error passport-warning", "⚠ " + t.warning));
+          applyBox(face.box);
         } catch (e) {
+          packStatus.textContent = "";
           status.innerHTML = "";
-          status.append(H.el("p", "error", "Auto-position is not available here — position the photo manually with the guides."));
+          status.append(H.el("p", "error", "Auto-position failed: " + (e.message || e) +
+            " — position the photo manually with the guides."));
         }
       }, true);
-      if (!window.FaceDetector) autoBtn.style.display = "none";
       const resetBtn = H.button("Reset framing", () => { zoom = 1; centerX = 0.5; centerY = 0.42; draw(); }, true);
+
+      // ---- Background fix + face auto-position (opt-in model pack) ----
+      // The pack (ONNX Runtime WASM + MODNet + YuNet) is downloaded once
+      // with explicit consent, SHA-256-verified, cached in Cache
+      // Storage, and run in a worker. Declining leaves the v1 manual
+      // flow untouched. See design-passport-photo.md §9.
+      let alphaMatte = null, fixedCanvas = null, origPixels = null, useFixed = false;
+      let packFiles = null, modelWorker = null, modelBusy = false, workerSeq = 0;
+      const workerPending = new Map();
+
+      const packStatus = H.el("p", "note passport-pack-status", "");
+      const consentPanel = H.el("div", "passport-consent", "");
+      consentPanel.style.display = "none";
+      const fixToggleLabel = H.el("label", "passport-fix-toggle", "");
+      const fixToggle = document.createElement("input");
+      fixToggle.type = "checkbox";
+      fixToggle.className = "passport-use-fixed";
+      fixToggleLabel.append(fixToggle, document.createTextNode(" Use fixed background"));
+      fixToggleLabel.style.display = "none";
+      fixToggle.addEventListener("change", () => { useFixed = fixToggle.checked; bgCacheKey = ""; draw(); });
+
+      function activeCanvas() {
+        return useFixed && fixedCanvas ? fixedCanvas : imgCanvas;
+      }
+      async function sha256Hex(buf) {
+        const digest = await crypto.subtle.digest("SHA-256", buf);
+        return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      async function cachedPackFiles() {
+        if (packFiles) return packFiles;
+        if (!window.caches) return null;
+        try {
+          const cache = await caches.open(core.MODEL_PACK.id);
+          const found = {};
+          for (const f of core.MODEL_PACK.files) {
+            const hit = await cache.match(f.url);
+            if (!hit) return null;
+            const buf = await hit.arrayBuffer();
+            if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
+              await cache.delete(f.url);
+              return null;
+            }
+            found[f.id] = buf;
+          }
+          packFiles = found;
+          return packFiles;
+        } catch (e) { return null; }
+      }
+      function askPackConsent() {
+        return new Promise((resolve) => {
+          const mib = (core.MODEL_PACK.totalBytes / 1048576).toFixed(1);
+          consentPanel.innerHTML = "";
+          consentPanel.append(
+            H.el("p", "note", "Background fixing runs a portrait-matting model (MODNet) and a face detector (YuNet) " +
+              "entirely on this device. They are not bundled with ToolCrate: a one-time " + mib + " MiB download " +
+              "(ONNX Runtime + models, MIT / Apache-2.0) from pinned, SHA-256-verified URLs, then cached for " +
+              "offline use. Your photo is never uploaded. Without the download, position the photo manually " +
+              "and retake against the specified plain background."),
+          );
+          const yes = H.button("Download " + mib + " MiB & continue", () => {
+            consentPanel.style.display = "none"; resolve(true);
+          });
+          const no = H.button("Not now", () => {
+            consentPanel.style.display = "none"; resolve(false);
+          }, true);
+          consentPanel.append(H.row(yes, no));
+          consentPanel.style.display = "";
+        });
+      }
+      async function downloadPack() {
+        const files = {};
+        let done = 0;
+        const total = core.MODEL_PACK.totalBytes;
+        let cache = null;
+        try { cache = window.caches ? await caches.open(core.MODEL_PACK.id) : null; } catch (e) { cache = null; }
+        for (const f of core.MODEL_PACK.files) {
+          const res = await fetch(f.url);
+          if (!res.ok) throw new Error("Download failed (HTTP " + res.status + ") for " + f.name + ".");
+          const chunks = [];
+          const reader = res.body && res.body.getReader ? res.body.getReader() : null;
+          if (reader) {
+            for (;;) {
+              const { done: finished, value } = await reader.read();
+              if (finished) break;
+              chunks.push(value);
+              done += value.byteLength;
+              packStatus.textContent = "Downloading model pack… " +
+                (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
+            }
+          } else {
+            const buf = await res.arrayBuffer();
+            chunks.push(new Uint8Array(buf));
+            done += buf.byteLength;
+          }
+          const buf = await new Blob(chunks).arrayBuffer();
+          if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
+            throw new Error("Downloaded " + f.name + " failed SHA-256 verification — refusing to use it.");
+          }
+          files[f.id] = buf;
+          if (cache) { try { await cache.put(f.url, new Response(buf)); } catch (e) { /* memory-only */ } }
+        }
+        packStatus.textContent = cache
+          ? "Model pack downloaded, verified and cached for offline use."
+          : "Model pack downloaded and verified (kept in memory for this session only).";
+        packFiles = files;
+        return files;
+      }
+      // Returns pack files, or null when the user declines the download.
+      async function ensurePack() {
+        const cached = await cachedPackFiles();
+        if (cached) return cached;
+        if (!(await askPackConsent())) return null;
+        return downloadPack();
+      }
+      function passportWorkerMain() {
+        let sessions = {};
+        self.onmessage = async (e) => {
+          const msg = e.data;
+          try {
+            if (msg.type === "init") {
+              self.ort.env.wasm.numThreads = 1;
+              self.ort.env.wasm.proxy = false;
+              self.ort.env.wasm.wasmPaths = msg.wasmPaths;
+              self.postMessage({ type: "ready" });
+              return;
+            }
+            if (!sessions[msg.model]) {
+              sessions[msg.model] = await self.ort.InferenceSession.create(
+                new Uint8Array(msg.modelBytes), { executionProviders: ["wasm"] });
+            }
+            const sess = sessions[msg.model];
+            const input = new self.ort.Tensor("float32", new Float32Array(msg.data), msg.dims);
+            const out = await sess.run({ [sess.inputNames[0]]: input });
+            const outputs = {}, transfer = [];
+            for (const name of sess.outputNames) {
+              outputs[name] = out[name].data.buffer;
+              transfer.push(out[name].data.buffer);
+            }
+            self.postMessage({ type: "result", id: msg.id, outputs }, transfer);
+          } catch (err) {
+            self.postMessage({ type: "error", id: msg.id, message: String((err && err.message) || err) });
+          }
+        };
+      }
+      async function startModelWorker(files) {
+        const ortText = new TextDecoder().decode(files["ort-js"]);
+        const wasmPaths = {
+          wasm: URL.createObjectURL(new Blob([files["ort-wasm"]], { type: "application/wasm" })),
+          mjs: URL.createObjectURL(new Blob([files["ort-glue"]], { type: "text/javascript" })),
+        };
+        const src = ortText + "\n(" + passportWorkerMain.toString() + ")();";
+        const worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+        worker.onmessage = (e) => {
+          const msg = e.data;
+          if (msg.type === "ready") {
+            const p = workerPending.get("init");
+            if (p) { workerPending.delete("init"); p.resolve(); }
+          } else if (msg.type === "result" || msg.type === "error") {
+            const p = workerPending.get(msg.id);
+            if (!p) return;
+            workerPending.delete(msg.id);
+            if (msg.type === "error") p.reject(new Error(msg.message));
+            else {
+              const outputs = {};
+              for (const name of Object.keys(msg.outputs)) outputs[name] = new Float32Array(msg.outputs[name]);
+              p.resolve(outputs);
+            }
+          }
+        };
+        worker.onerror = (e) => {
+          for (const p of workerPending.values()) p.reject(new Error("Model worker failed: " + (e.message || "unknown error")));
+          workerPending.clear();
+          modelWorker = null;
+        };
+        await new Promise((resolve, reject) => {
+          workerPending.set("init", { resolve, reject });
+          worker.postMessage({ type: "init", wasmPaths });
+        });
+        return worker;
+      }
+      // Run one model ("modnet" | "yunet") on a prepared tensor.
+      // Returns { outputName: Float32Array }.
+      async function runModel(model, tensorData, dims) {
+        const files = await ensurePack();
+        if (!files) return null;
+        if (!modelWorker) modelWorker = await startModelWorker(files);
+        const id = ++workerSeq;
+        const dataCopy = tensorData.slice();
+        return new Promise((resolve, reject) => {
+          workerPending.set(id, { resolve, reject });
+          modelWorker.postMessage(
+            { type: "run", id, model, modelBytes: files[model].slice(0), data: dataCopy.buffer, dims },
+            [dataCopy.buffer]);
+        });
+      }
+      function pixelsOf(cv, w, h) {
+        const sample = document.createElement("canvas");
+        sample.width = w; sample.height = h;
+        const sctx = sample.getContext("2d");
+        sctx.drawImage(cv, 0, 0, cv.width, cv.height, 0, 0, w, h);
+        return sctx.getImageData(0, 0, w, h);
+      }
+      function recomposite() {
+        if (!alphaMatte || !origPixels) return;
+        const composed = core.compositeBackground(origPixels, alphaMatte, preset.backgroundColor);
+        fixedCanvas = document.createElement("canvas");
+        fixedCanvas.width = composed.width;
+        fixedCanvas.height = composed.height;
+        fixedCanvas.getContext("2d").putImageData(
+          new ImageData(composed.data, composed.width, composed.height), 0, 0);
+        bgCacheKey = "";
+      }
+      async function fixBackground() {
+        if (!imgCanvas || modelBusy) {
+          if (!imgCanvas) { status.innerHTML = ""; status.append(H.el("p", "error", "Choose a selfie first.")); }
+          return;
+        }
+        modelBusy = true;
+        fixBtn.disabled = true;
+        try {
+          const size = core.modnetInputSize(imgCanvas.width, imgCanvas.height);
+          const sample = pixelsOf(imgCanvas, size.width, size.height);
+          const tensor = core.rgbaToTensor(
+            { data: sample.data, width: size.width, height: size.height }, size.width, size.height, "modnet");
+          packStatus.textContent = "Fixing background on this device…";
+          const outputs = await runModel("modnet", tensor, [1, 3, size.height, size.width]);
+          if (!outputs) { packStatus.textContent = ""; return; } // declined download
+          const alpha = outputs[Object.keys(outputs)[0]];
+          alphaMatte = core.refineAlpha(
+            core.resizeAlpha(alpha, size.width, size.height, imgCanvas.width, imgCanvas.height),
+            imgCanvas.width, imgCanvas.height);
+          origPixels = pixelsOf(imgCanvas, imgCanvas.width, imgCanvas.height);
+          recomposite();
+          useFixed = true;
+          fixToggle.checked = true;
+          fixToggleLabel.style.display = "";
+          packStatus.textContent = "Background fixed to " + preset.backgroundColorLabel +
+            " for " + preset.label + ". Untick “Use fixed background” to compare with the original.";
+          draw();
+        } catch (e) {
+          packStatus.textContent = "";
+          status.innerHTML = "";
+          status.append(H.el("p", "error", "Background fixing failed: " + (e.message || e) +
+            " The manual flow still works — retake against the specified plain background."));
+        } finally {
+          modelBusy = false;
+          fixBtn.disabled = false;
+        }
+      }
+      const fixBtn = H.button("Fix background", () => fixBackground(), true);
+      fixBtn.classList.add("passport-fix-background");
+
 
       // Drag / wheel / pinch on the preview.
       const pointers = new Map();
@@ -1844,7 +2352,12 @@
         draw();
       }, { passive: false });
 
-      countrySel.addEventListener("change", () => { preset = core.preset(countrySel.value); bgCacheKey = ""; draw(); });
+      countrySel.addEventListener("change", () => {
+        preset = core.preset(countrySel.value);
+        bgCacheKey = "";
+        if (alphaMatte) recomposite(); // same matte, new country's colour
+        draw();
+      });
       zoomSlider.addEventListener("input", () => { zoom = (+zoomSlider.value || 100) / 100; draw(); });
       xSlider.addEventListener("input", () => { centerX = (+xSlider.value || 50) / 100; draw(); });
       ySlider.addEventListener("input", () => { centerY = (+ySlider.value || 42) / 100; draw(); });
@@ -1882,7 +2395,7 @@
         const ctx = cv.getContext("2d");
         ctx.fillStyle = "#fff";
         ctx.fillRect(0, 0, cv.width, cv.height);
-        ctx.drawImage(imgCanvas, rect.x, rect.y, rect.width, rect.height, 0, 0, cv.width, cv.height);
+        ctx.drawImage(activeCanvas(), rect.x, rect.y, rect.width, rect.height, 0, 0, cv.width, cv.height);
         return cv;
       }
       async function makeDownloads() {
@@ -1927,6 +2440,9 @@
             imgCanvas = await decodeSelfie(f);
             fname = f.name.replace(/\.[^.]+$/, "");
             zoom = 1; centerX = 0.5; centerY = 0.42; bgCacheKey = "";
+            alphaMatte = null; fixedCanvas = null; origPixels = null; useFixed = false;
+            fixToggle.checked = false; fixToggleLabel.style.display = "none";
+            packStatus.textContent = "";
             out.innerHTML = "";
             draw();
           } catch (e) {
@@ -1937,11 +2453,13 @@
         canvas,
         legend,
         H.row(H.el("label", null, "Zoom:"), zoomSlider, H.el("label", null, "Left–right:"), xSlider, H.el("label", null, "Up–down:"), ySlider),
-        H.row(autoBtn, resetBtn),
+        H.row(autoBtn, fixBtn, fixToggleLabel, resetBtn),
+        consentPanel,
+        packStatus,
         status,
         H.row(H.el("label", null, "Format:"), formatSel, H.el("label", null, "JPG quality (%):"), quality, sheetSel),
         H.row(makeBtn),
-        H.el("p", "note", "Honest limits: this tool crops to the official geometry and warns about the background, but it does not replace the background — retake against the specified plain background if warned. It cannot verify expression, gaze, glasses glare, shadows on the face, or that the photo is unaltered, and some countries require a professional photographer/booth or a specific print process (see the note for your preset)."),
+        H.el("p", "note", "Honest limits: “Fix background” replaces the background with your preset's required colour using an on-device model (one-time opt-in download, then offline) — but some authorities reject altered photos, and it cannot fix shadows on the face, lighting, glasses glare or expression, or verify gaze and recency. Hair edges and thin glasses frames are the model's call; compare with the original before submitting. Some countries require a professional photographer/booth or a specific print process (see the note for your preset)."),
         out
       );
       draw();

@@ -54,6 +54,10 @@ for (const f of ["tools-pdf.js", "tools-image.js", "tools-data.js", "tools-text.
 const backends = {
   png: require("./png.js"),
   raster: require("./raster.js"),
+  // passport-photo background fix / face auto-position: opt-in model
+  // pack, downloaded only with --allow-model-download, SHA-256-verified
+  // and cached (see cli/passport-model.js). Never fetched implicitly.
+  passportModel: require("./passport-model.js"),
   // markdown-to-pdf image resolution (CLI/MCP only): a relative image
   // reference inside a .md file resolves against the file's folder.
   // Remote URLs are never fetched — ToolCrate makes no network calls.

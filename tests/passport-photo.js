@@ -183,6 +183,118 @@ function solidImage(w, h, [r, g, b]) {
     assert(bad.status === 2, "bad country exit " + bad.status);
   });
 
+  await t("background fix core: every preset colour passes its own background check", async () => {
+    for (const p of core.PRESETS) {
+      assert(Array.isArray(p.backgroundColor) && p.backgroundColor.length === 3, p.id + " backgroundColor");
+      const img = solidImage(400, 500, p.backgroundColor);
+      const res = core.analyzeBackground(img, p, null);
+      assert(res.status === "ok", p.id + " colour " + p.backgroundColor + " warns: " + res.messages.join("; "));
+    }
+    // The not-white presets must not composite onto white.
+    for (const id of ["india-oci", "france", "uk", "germany"]) {
+      const c = core.preset(id).backgroundColor;
+      assert(!(c[0] >= 244 && c[1] >= 244 && c[2] >= 244), id + " composites onto near-white " + c);
+    }
+  });
+
+  await t("background fix core: composite math, alpha resize/refine, tensor modes", async () => {
+    const img = solidImage(4, 2, [100, 150, 200]);
+    const alpha = new Float32Array([1, 0, 0.5, 0.25, 1, 0, 0.5, 0.25]);
+    const out = core.compositeBackground(img, alpha, [220, 225, 232]);
+    assert(out.data[0] === 100 && out.data[4] === 220, "opaque/transparent composite");
+    assert(out.data[8] === 160 && out.data[9] === 188, "half composite " + out.data[8] + "," + out.data[9]);
+    assert(out.data[3] === 255, "composite alpha");
+    const resized = core.resizeAlpha(new Float32Array([0, 1, 1, 0]), 2, 2, 4, 4);
+    assert(resized.length === 16 && resized[0] < 0.2 && resized[15] < 0.2, "alpha resize corners");
+    const refined = core.refineAlpha(new Float32Array(100).fill(0.05), 10, 10);
+    assert(refined.every((v) => v === 0), "haze removed");
+    const solid = core.refineAlpha(new Float32Array(100).fill(1), 10, 10);
+    assert(solid.every((v) => v === 1), "solid foreground kept");
+    const size = core.modnetInputSize(1000, 1250);
+    assert(size.width === 512 && size.height === 640, "modnet size " + JSON.stringify(size));
+    assert(core.modnetInputSize(600, 4000).height <= 1024, "modnet long side capped");
+    const one = { data: new Uint8ClampedArray([255, 0, 128, 255]), width: 1, height: 1 };
+    const mt = core.rgbaToTensor(one, 1, 1, "modnet");
+    assert(Math.abs(mt[0] - 1) < 1e-6 && Math.abs(mt[1] + 1) < 1e-6, "modnet norm " + mt[0] + "," + mt[1]);
+    const yt = core.rgbaToTensor(one, 1, 1, "yunet");
+    assert(yt[0] === 128 && yt[2] === 255, "yunet BGR order " + yt[0] + "," + yt[2]);
+  });
+
+  await t("model pack manifest: pinned https URLs, SHA-256, sizes add up", async () => {
+    const pack = core.MODEL_PACK;
+    assert(pack.files.length === 5, "pack files " + pack.files.length);
+    let sum = 0;
+    for (const f of pack.files) {
+      assert(f.url.startsWith("https://"), f.id + " url");
+      assert(/^[0-9a-f]{64}$/.test(f.sha256), f.id + " sha256");
+      assert(f.bytes > 0 && f.license, f.id + " bytes/license");
+      sum += f.bytes;
+    }
+    assert(pack.totalBytes === sum, "totalBytes");
+    assert(pack.totalBytes > 26 * 1048576 && pack.totalBytes < 28 * 1048576,
+      "pack size MiB " + (pack.totalBytes / 1048576).toFixed(1));
+    const ids = pack.files.map((f) => f.id);
+    for (const id of ["ort-js", "ort-wasm", "ort-glue", "modnet", "yunet"]) assert(ids.includes(id), "missing " + id);
+  });
+
+  await t("YuNet decode: synthetic outputs give box + landmarks in source pixels", async () => {
+    const outputs = {};
+    for (const s of [8, 16, 32]) {
+      const n = (640 / s) * (640 / s);
+      outputs["cls_" + s] = new Float32Array(n);
+      outputs["obj_" + s] = new Float32Array(n);
+      outputs["bbox_" + s] = new Float32Array(n * 4);
+      outputs["kps_" + s] = new Float32Array(n * 10);
+    }
+    // One strong detection at stride 16, cell (row 20, col 20) = centre 328,328.
+    const i = 20 * 40 + 20;
+    outputs.cls_16[i] = 0.9; outputs.obj_16[i] = 0.9;
+    outputs.bbox_16.set([0.5, 0.5, Math.log(10), Math.log(12)], i * 4);
+    outputs.kps_16.set([-2, -1, 2, -1, 0, 1, -1.5, 3, 1.5, 3], i * 10);
+    const face = core.decodeYuNet(outputs, 1000, 1250);
+    assert(face && Math.abs(face.score - 0.9) < 1e-6, "score " + (face && face.score));
+    assert(Math.abs(face.box.width - 250) < 1 && Math.abs(face.box.height - 375) < 1,
+      "box " + JSON.stringify(face.box));
+    assert(face.landmarks.length === 5 && face.landmarks[0].x < face.landmarks[1].x, "landmarks");
+    assert(core.decodeYuNet(outputs, 1000, 1250, 0.95) === null, "threshold respected");
+  });
+
+  await t("CLI: --fix-background without pack/consent fails clearly, downloads nothing", async () => {
+    const dir = tmp();
+    const emptyCache = tmp();
+    const r = spawnSync(process.execPath,
+      [CLI, "passport-photo", path.join(DATA, "passport-selfie.png"),
+       "--country", "france", "--fix-background", "--out-dir", dir],
+      { cwd: ROOT, encoding: "utf8", timeout: 120000,
+        env: { ...process.env, TOOLCRATE_MODEL_DIR: emptyCache } });
+    assert(r.status !== 0, "should fail without pack, exit " + r.status);
+    assert(/--allow-model-download/.test(r.stderr), "error should name consent flag: " + r.stderr);
+    assert(/26\.\d MiB/.test(r.stderr), "error should state size: " + r.stderr);
+    assert(fs.readdirSync(emptyCache).length === 0, "nothing downloaded without consent");
+    assert(!fs.existsSync(path.join(dir, "passport-selfie-passport-france.jpg")), "no output written");
+  });
+
+  await t("CLI: real background fix + auto-position (only when pack cache is seeded)", async () => {
+    const cacheDir = process.env.TOOLCRATE_MODEL_DIR;
+    const seeded = cacheDir && core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(cacheDir, f.name)));
+    if (!seeded) { console.log("     (skipped: set TOOLCRATE_MODEL_DIR to a seeded model-pack cache to run)"); return; }
+    const dir = tmp();
+    const r = spawnSync(process.execPath,
+      [CLI, "passport-photo", path.join(DATA, "passport-selfie.png"),
+       "--country", "france", "--fix-background", "--auto-position", "--out-dir", dir, "--json"],
+      { cwd: ROOT, encoding: "utf8", timeout: 180000, env: process.env });
+    assert(r.status === 0, "exit " + r.status + ": " + r.stderr);
+    const data = JSON.parse(r.stdout).results[0].data;
+    assert(data.backgroundFixed && data.backgroundFixed.applied, "backgroundFixed in json");
+    assert(data.background.sample.r === 220 && data.background.sample.g === 225 &&
+      data.background.sample.b === 232 && data.background.sample.spread === 0,
+      "france colour exact: " + JSON.stringify(data.background));
+    assert(data.face && data.face.score > 0.4, "face detected: " + JSON.stringify(data.face));
+    assert(data.warnings.some((w) => /replaced digitally/.test(w)), "altered warning present");
+    const m = await sharp(path.join(dir, "passport-selfie-passport-france.jpg")).metadata();
+    assert(m.width === 413 && m.height === 531 && m.density === 300, "france meta");
+  });
+
   const failed = results.filter((r) => r[0] === "FAIL");
   console.log("\n==== PASSPORT SUMMARY: " + (results.length - failed.length) + "/" + results.length + " passed ====");
   process.exitCode = failed.length ? 1 : 0;

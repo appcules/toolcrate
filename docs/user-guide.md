@@ -627,8 +627,8 @@ toolcrate raw-to-jpg photos/ --out-dir converted --mode fast
 
 Turn a selfie into a passport-size photo for the country you choose — guides, print size and a printable sheet, all on your device.
 
-**When to use it:** Making a passport-size photo from a selfie for a chosen country/document (US, India passport/OCI/visa, UK, Germany, France, Canada, China, Australia), with crown/chin guides and an optional printable sheet.
-**Tips:** Drag and zoom until the crown is on the crown line and the chin is inside the shaded band. The tool warns about the background but does not replace it — retake against the specified plain background if warned. Print sheets at 100% / actual size.
+**When to use it:** Making a passport-size photo from a selfie for a chosen country/document (US, India passport/OCI/visa, UK, Germany, France, Canada, China, Australia), with crown/chin guides, optional background fixing, and an optional printable sheet.
+**Tips:** Drag and zoom until the crown is on the crown line and the chin is inside the shaded band, or use Auto-position. Fix background replaces the background with the preset's required colour on-device after a one-time opt-in model download (26.8 MiB, then offline) — but some authorities reject altered photos, so check your preset's rules and compare with the original. Print sheets at 100% / actual size.
 
 **Accepts:** .jpg, .jpeg, .png, .webp
 **Input:** One file
@@ -643,6 +643,9 @@ Turn a selfie into a passport-size photo for the country you choose — guides, 
 - **--zoom** — default: `1` — Crop zoom relative to the largest preset-shaped crop (1 = whole frame).
 - **--center-x** — default: `50` — Crop centre, percent of image width.
 - **--center-y** — default: `42` — Crop centre, percent of image height.
+- **--fix-background** — default: `false` — Replace the background with the preset's required colour (MODNet portrait matting, on-device). Needs the opt-in model pack — see --allow-model-download. Some authorities reject altered photos; a warning is included in the result.
+- **--auto-position** — default: `false` — Detect the face (YuNet, on-device) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y. Needs the opt-in model pack.
+- **--allow-model-download** — default: `false` — Allow the one-time download of the background-fix model pack (26.8 MiB: ONNX Runtime + MODNet + YuNet) from pinned, SHA-256-verified URLs. Cached locally; offline afterwards. Without this flag nothing is ever downloaded.
 
 **CLI examples:**
 
@@ -651,6 +654,7 @@ toolcrate passport-photo selfie.jpg --country us -o passport.jpg
 toolcrate passport-photo selfie.jpg --country uk --sheet 4x6
 toolcrate passport-photo selfie.jpg --country india-oci --out-dir out
 toolcrate passport-photo selfie.png --country china --to png --zoom 1.4 --center-y 42
+toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position --allow-model-download
 ```
 
 ## Data
