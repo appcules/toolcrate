@@ -15,7 +15,7 @@ described below.
 
 MCP (Model Context Protocol) is the standard way an AI agent talks to
 outside tools. ToolCrate ships a small MCP server — started with
-`toolcrate mcp` — that offers all 33 ToolCrate tools to a local agent.
+`toolcrate mcp` — that offers all 34 ToolCrate tools to a local agent.
 When you ask the agent to convert photos, merge PDFs, or tidy a JSON
 file, it can call the matching ToolCrate tool instead of trying to do
 the work itself. The agent passes file paths; ToolCrate does the
@@ -64,7 +64,7 @@ Check it works before going further:
 
 ```sh
 ./toolcrate --version   # should print 0.5.0
-./toolcrate --list      # should list all 33 tools
+./toolcrate --list      # should list all 34 tools
 ```
 
 ## Setup
@@ -193,7 +193,7 @@ A few things worth knowing about how it behaves:
 
 ## What it can and can't do
 
-**All 33 tools are available through MCP** — the server's list is
+**All 34 tools are available through MCP** — the server's list is
 generated from the same registry as the CLI, so a tool added to
 ToolCrate appears here automatically. They fall into four groups:
 

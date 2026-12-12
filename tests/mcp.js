@@ -22,7 +22,7 @@ async function main() {
   const docs = path.join(home, "Documents");
   fs.mkdirSync(docs, { recursive: true });
   fs.mkdirSync(path.join(home, "Downloads"), { recursive: true });
-  for (const f of ["doc-a.pdf", "doc-b.pdf", "scan.pdf"]) fs.copyFileSync(path.join(DATA, f), path.join(docs, f));
+  for (const f of ["doc-a.pdf", "doc-b.pdf", "scan.pdf", "passport-selfie.png"]) fs.copyFileSync(path.join(DATA, f), path.join(docs, f));
   const outside = path.join(home, "outside.pdf");
   fs.copyFileSync(path.join(DATA, "doc-a.pdf"), outside); // in home, but NOT under an allowed root
 
@@ -78,6 +78,19 @@ async function main() {
     const cp = await rpc("tools/call", { name: "compress-pdf", arguments: { inputs: [path.join(docs, "scan.pdf")], options: { mode: "smaller" } } });
     check("compress-pdf: ok via MCP options", !!(cp.result && cp.result.isError === false), JSON.stringify(cp.result && cp.result.structuredContent));
 
+
+    const passport = tools.find((t) => t.name === "passport-photo");
+    check("tools/list: passport-photo schema carries country options",
+      !!(passport && passport.inputSchema.properties.options &&
+         passport.inputSchema.properties.options.properties.country &&
+         passport.inputSchema.properties.options.properties.country.enum.includes("india-oci")));
+    const pp = await rpc("tools/call", { name: "passport-photo",
+      arguments: { inputs: [path.join(docs, "passport-selfie.png")], options: { country: "us" } } });
+    check("passport-photo: ok via MCP and output written alongside input",
+      !!(pp.result && pp.result.isError === false &&
+         fs.existsSync(path.join(docs, "passport-selfie-passport-us.jpg"))),
+      JSON.stringify(pp.result && pp.result.structuredContent));
+
     const denied = await rpc("tools/call", { name: "merge-pdf", arguments: { inputs: [outside] } });
     check("safety: input outside allowed folders refused (-32602)", !!(denied.error && denied.error.code === -32602 && /outside the allowed folders/.test(denied.error.message)), JSON.stringify(denied));
 
@@ -89,7 +102,7 @@ async function main() {
 
     const logFile = path.join(home, ".toolcrate", "mcp-calls.log");
     const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
-    check("call log: successful calls recorded", log.includes("\"merge-pdf\"") && log.includes("\"compress-pdf\""));
+    check("call log: successful calls recorded", log.includes("\"merge-pdf\"") && log.includes("\"compress-pdf\"") && log.includes("\"passport-photo\""));
   } finally {
     child.stdin.end();
     child.kill();

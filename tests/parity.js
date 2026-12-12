@@ -310,6 +310,26 @@ function pixelCompare(a, b) {
     assert(m2.width === 256 && m2.height === 168, "full dims " + m2.width + "x" + m2.height);
   });
 
+  // ---------- Passport Photo: exact pixels + density, independently decoded ----------
+  await t("parity passport: US photo 600x600 @300dpi and UK 4x6 sheet", async () => {
+    const dir = tmp();
+    const r = run(["passport-photo", path.join(DATA, "passport-selfie.png"), "--country", "us"], { cwd: dir });
+    assert(r.status === 0, "us exit " + r.status + ": " + r.stderr);
+    const m1 = await sharp(path.join(dir, "passport-selfie-passport-us.jpg")).metadata();
+    assert(m1.width === 600 && m1.height === 600 && m1.density === 300,
+      "us meta " + m1.width + "x" + m1.height + " @" + m1.density);
+    const dir2 = tmp();
+    const r2 = run(["passport-photo", path.join(DATA, "passport-selfie.png"),
+      "--country", "uk", "--sheet", "4x6"], { cwd: dir2 });
+    assert(r2.status === 0, "uk exit " + r2.status + ": " + r2.stderr);
+    const m2 = await sharp(path.join(dir2, "passport-selfie-passport-uk.jpg")).metadata();
+    assert(m2.width === 413 && m2.height === 531 && m2.density === 300,
+      "uk meta " + m2.width + "x" + m2.height + " @" + m2.density);
+    const m3 = await sharp(path.join(dir2, "passport-selfie-passport-uk-sheet-4x6.jpg")).metadata();
+    assert(m3.width === 1800 && m3.height === 1200 && m3.density === 300,
+      "sheet meta " + m3.width + "x" + m3.height + " @" + m3.density);
+  });
+
   const failed = results.filter((r) => r[0] === "FAIL");
   console.log("\n==== PARITY SUMMARY: " + (results.length - failed.length) + "/" + results.length + " passed ====");
   process.exitCode = failed.length ? 1 : 0;

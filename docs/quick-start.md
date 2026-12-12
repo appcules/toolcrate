@@ -78,5 +78,5 @@ current directory unless you pass `--out-dir <folder>`.
 - **Updates:** the desktop app offers new versions on launch, or use
   **Check for updates** in the footer any time.
 - **Power users:** the CLI ships the same tools — run
-  `toolcrate --list` to see all 33, and `toolcrate <tool> --help`
+  `toolcrate --list` to see all 34, and `toolcrate <tool> --help`
   for any tool's options.
