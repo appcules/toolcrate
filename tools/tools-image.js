@@ -1859,6 +1859,7 @@
       canvas.className = "passport-preview";
       const legend = H.el("p", "note passport-legend",
         "Drag the photo (or use the sliders) and zoom until the top of the head is on the crown line and the chin is inside the shaded chin band. The dashed eye line is official only where the spec says so; elsewhere it is guidance.");
+      const printNote = H.el("p", "note passport-print-note", "");
       const status = H.el("div", "passport-status", "");
       const out = H.resultArea();
 
@@ -1973,6 +1974,13 @@
           (preset.headMinMm === preset.headMaxMm ? preset.headMinMm : preset.headMinMm + "–" + preset.headMaxMm) +
           " mm, background " + preset.backgroundLabel + ". Export " + preset.outputWidth + "×" + preset.outputHeight +
           " px at " + preset.dpi + " dpi." + (preset.note ? " " + preset.note : "");
+        printNote.textContent = "How to print: " + (
+          preset.id.startsWith("india-")
+            ? "digital upload is the main route — Passport Seva / OCI accept the exported photo file as-is. For physical prints, a local photo studio or print shop will print the 4×6 sheet for roughly ₹20–50 and cut it to size, or order prints online (Zoomin, Printo, Photojaanic). "
+            : preset.id === "us"
+              ? "take the 4×6 sheet to a photo counter (CVS, Walgreens, Walmart — about 30–50 cents) or print it at home on glossy photo paper. "
+              : "take the print sheet to a photo counter or print it at home on glossy photo paper. ") +
+          "Always print at 100% / “actual size”, never “fit to page” — scaling changes the photo's dimensions and can get it rejected. At a kiosk, turn off auto-enhance and auto-crop. Then cut along the light guides.";
         status.innerHTML = "";
         if (imgCanvas && rect) {
           const bg = backgroundFor(rect);
@@ -2458,6 +2466,7 @@
         packStatus,
         status,
         H.row(H.el("label", null, "Format:"), formatSel, H.el("label", null, "JPG quality (%):"), quality, sheetSel),
+        printNote,
         H.row(makeBtn),
         H.el("p", "note", "Honest limits: “Fix background” replaces the background with your preset's required colour using an on-device model (one-time opt-in download, then offline) — but some authorities reject altered photos, and it cannot fix shadows on the face, lighting, glasses glare or expression, or verify gaze and recency. Hair edges and thin glasses frames are the model's call; compare with the original before submitting. Some countries require a professional photographer/booth or a specific print process (see the note for your preset)."),
         out
