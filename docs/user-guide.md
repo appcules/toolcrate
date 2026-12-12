@@ -1,6 +1,6 @@
 # ToolCrate User Guide
 
-For ToolCrate v0.5.0 — 33 tools.
+For ToolCrate v0.5.0 — 34 tools.
 
 ToolCrate is a local-first toolbox: everyday file, PDF, image, data and text
 tools that run **entirely on your device**. No uploads, no sign-up, no
@@ -38,7 +38,7 @@ minutes — and come back here when you need the details.
 
 ToolCrate collects the small file jobs people otherwise do on random
 websites — merge a PDF, convert a photo, tidy up JSON, make a QR code —
-and does them all locally. There are 33 tools in five groups: **PDF**,
+and does them all locally. There are 34 tools in five groups: **PDF**,
 **Images**, **Data**, **Text** and **Utilities**. Every tool has three
 front-ends that share one implementation: the desktop/web app, the
 command line, and the MCP server for AI agents. Learn a tool once, use
@@ -114,7 +114,7 @@ terminal, and for scripts and AI agents that call tools directly.
 **Install.** Unzip `toolcrate-cli-<version>.zip` anywhere and run
 `./toolcrate` from that folder (Node 18+ required, nothing else to
 install). `toolcrate --version` prints the version;
-`toolcrate --list` lists all 33 tools.
+`toolcrate --list` lists all 34 tools.
 
 **The shape of every command.**
 
@@ -181,7 +181,7 @@ for the whole run.
 
 ## 6. Using ToolCrate with an AI agent (MCP server)
 
-`toolcrate mcp` exposes all 33 tools to an AI agent — Claude Code,
+`toolcrate mcp` exposes all 34 tools to an AI agent — Claude Code,
 Claude Desktop, or any MCP client — over stdio JSON-RPC. The agent
 asks ToolCrate to do the file work, still entirely on your device, in
 folders you allow. It is off by default; nothing starts it unless you
@@ -304,7 +304,7 @@ update check needs internet, and only when you ask for it.
 are saved where you choose.
 
 **Can I use it from the command line?** Yes — the CLI zip ships the
-same 33 tools; see [§4](#4-the-command-line-cli).
+same 34 tools; see [§4](#4-the-command-line-cli).
 
 **Can my AI agent use it?** Yes, via the MCP server; see
 [§6](#6-using-toolcrate-with-an-ai-agent-mcp-server).
@@ -321,7 +321,7 @@ account is all you need.
 
 <!-- BEGIN GENERATED REFERENCE - do not edit by hand -->
 
-_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.5.0, 33 tools._
+_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.5.0, 34 tools._
 
 ## PDF
 
@@ -621,6 +621,40 @@ toolcrate raw-to-jpg photo.nef --mode preview
 toolcrate raw-to-jpg photos/ --mode full --quality 90 --zip
 toolcrate raw-to-jpg photo.arw --mode balanced
 toolcrate raw-to-jpg photos/ --out-dir converted --mode fast
+```
+
+### Passport Photo (`passport-photo`)
+
+Turn a selfie into a passport-size photo for the country you choose — guides, print size and a printable sheet, all on your device.
+
+**When to use it:** Making a passport-size photo from a selfie for a chosen country/document (US, India passport/OCI/visa, UK, Germany, France, Canada, China, Australia), with crown/chin guides, optional background fixing, and an optional printable sheet.
+**Tips:** Drag and zoom until the crown is on the crown line and the chin is inside the shaded band, or use Auto-position. Fix background replaces the background with the preset's required colour on-device after a one-time opt-in model download (26.8 MiB, then offline) — but some authorities reject altered photos, so check your preset's rules and compare with the original. To print: in India, digital upload is the main route (Passport Seva / OCI accept the exported file); for physical prints a local studio prints the 4×6 sheet for roughly ₹20–50 and cuts it, or order online (Zoomin, Printo, Photojaanic). In the US, a CVS/Walgreens/Walmart photo counter prints a 4×6 for about 30–50 cents; elsewhere use a photo counter or glossy photo paper at home. Always print at 100% / actual size, never “fit to page” (scaling changes the dimensions and can cause rejection); at a kiosk turn off auto-enhance and auto-crop, then cut along the light guides.
+
+**Accepts:** .jpg, .jpeg, .png, .webp
+**Input:** One file
+**MCP:** yes — available to AI agents via `toolcrate mcp`
+
+**Options:**
+
+- **--country** (us / india-passport / india-oci / india-visa / uk / germany / france / canada / china / australia) — default: `us` — Country/document preset: us (United States — passport), india-passport (India — passport), india-oci (India — OCI), india-visa (India — regular visa), uk (United Kingdom — passport), germany (Germany — passport (Schengen)), france (France — passport / ID (Schengen)), canada (Canada — passport), china (China — passport), australia (Australia — passport).
+- **--to** (jpg / png) — default: `jpg` — Output format.
+- **--sheet** (none / 4x6 / a4) — default: `none` — Also produce a printable sheet (4x6 in or A4 at 300 dpi) with exact-size copies and cut guides.
+- **--quality** — default: `92`
+- **--zoom** — default: `1` — Crop zoom relative to the largest preset-shaped crop (1 = whole frame).
+- **--center-x** — default: `50` — Crop centre, percent of image width.
+- **--center-y** — default: `42` — Crop centre, percent of image height.
+- **--fix-background** — default: `false` — Replace the background with the preset's required colour (MODNet portrait matting, on-device). Needs the opt-in model pack — see --allow-model-download. Some authorities reject altered photos; a warning is included in the result.
+- **--auto-position** — default: `false` — Detect the face (YuNet, on-device) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y. Needs the opt-in model pack.
+- **--allow-model-download** — default: `false` — Allow the one-time download of the background-fix model pack (26.8 MiB: ONNX Runtime + MODNet + YuNet) from pinned, SHA-256-verified URLs. Cached locally; offline afterwards. Without this flag nothing is ever downloaded.
+
+**CLI examples:**
+
+```sh
+toolcrate passport-photo selfie.jpg --country us -o passport.jpg
+toolcrate passport-photo selfie.jpg --country uk --sheet 4x6
+toolcrate passport-photo selfie.jpg --country india-oci --out-dir out
+toolcrate passport-photo selfie.png --country china --to png --zoom 1.4 --center-y 42
+toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position --allow-model-download
 ```
 
 ## Data

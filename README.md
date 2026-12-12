@@ -57,14 +57,18 @@ npm run tauri ios build       # once Apple Developer enrollment is complete
 The Android project lives in `src-tauri/gen/android/` and the shared entry
 point is `src-tauri/src/lib.rs`.
 
-## What's inside (33 tools)
+## What's inside (34 tools)
 
 - **PDF** — Merge, Split (range or per-page ZIP), Rotate, Images→PDF, Compress
 - **Images** — Convert (PNG/JPG/WebP), Resize & Compress, Rotate & Flip, Filters,
   HEIC to JPG (bulk, keeps EXIF photo details), RAW to JPG (camera RAW —
   Sony ARW, Nikon NEF, Canon CR2/CR3, Fujifilm RAF, DNG and more — a
   speed/quality scale from embedded-preview to full RAW develop, keeps
-  EXIF photo details; see docs/design-raw-support.md)
+  EXIF photo details; see docs/design-raw-support.md), Passport Photo
+  (selfie → country-preset passport photo with compliance guides,
+  exact print size and a printable sheet; optional on-device background
+  fixing + face auto-position via a one-time opt-in model-pack download,
+  SHA-256-verified and cached; see docs/design-passport-photo.md)
 - **Data** — JSON Formatter, JSON Minifier, CSV→JSON, JSON→CSV, Base64,
   URL codec, Hash Generator (SHA-1/256/384/512), Diff Checker
 - **Text** — Word Counter, Case Converter, Password Generator, UUID Generator,
