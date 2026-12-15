@@ -14,7 +14,7 @@ mkdirSync(dist, { recursive: true });
 for (const f of ["index.html", "styles.css", "config.js", "app.js"]) {
   cpSync(join(root, f), join(dist, f));
 }
-for (const d of ["tools", "vendor"]) {
+for (const d of ["tools", "vendor", "core"]) {
   cpSync(join(root, d), join(dist, d), { recursive: true });
 }
 

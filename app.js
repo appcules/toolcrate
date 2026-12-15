@@ -145,12 +145,208 @@
     body.innerHTML = "";
     try { t.render(body, H); } catch (e) { body.append(el("div", "error", "This tool failed to start: " + e.message)); }
   }
+
+  // ---------- in-app feedback -------------------------------------------
+  // Bug reports / feature requests without any user account: POST to
+  // the Appcules feedback endpoint, which files a private GitLab
+  // issue server-side. User-initiated only; the exact payload is
+  // previewable; no file content; offline reports queue locally and
+  // flush on next launch. (Android: same rule as updates — no network
+  // on launch, so the queue flushes only after a user-initiated send
+  // succeeds, never automatically at startup.)
+  const FEEDBACK_QUEUE_KEY = "toolcrate-feedback-queue";
+  const FEEDBACK_INSTALL_KEY = "toolcrate-install-id";
+  function feedbackEndpoint() {
+    return (cfg.feedbackEndpoint ||
+      "https://licenses.appcules.com/api/feedback").replace(/\/$/, "");
+  }
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function lsRemove(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  async function feedbackDeviceHash() {
+    let id = lsGet(FEEDBACK_INSTALL_KEY);
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID()
+        : "inst-" + Date.now().toString(36) + "-" +
+          Math.random().toString(36).slice(2, 12));
+      lsSet(FEEDBACK_INSTALL_KEY, id);
+    }
+    try {
+      const digest = await crypto.subtle.digest("SHA-256",
+        new TextEncoder().encode("toolcrate|" + id));
+      return [...new Uint8Array(digest)]
+        .map((b) => b.toString(16).padStart(2, "0")).join("");
+    } catch (e) { return null; }
+  }
+  async function sendFeedbackPayload(payload) {
+    const res = await fetch(feedbackEndpoint(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    let body = null;
+    try { body = await res.json(); } catch (e) { /* non-JSON */ }
+    if (!res.ok || !body || !body.ok) {
+      throw new Error((body && body.message) ||
+        "Could not send feedback (server said " + res.status + ").");
+    }
+    return body;
+  }
+  async function flushFeedbackQueue() {
+    const core = window.ToolCrateFeedback;
+    const queue = core.parseQueue(lsGet(FEEDBACK_QUEUE_KEY));
+    if (!queue.length) return;
+    const remaining = [];
+    for (const payload of queue) {
+      try { await sendFeedbackPayload(payload); }
+      catch (e) { remaining.push(payload); }
+    }
+    if (remaining.length) lsSet(FEEDBACK_QUEUE_KEY, JSON.stringify(remaining));
+    else lsRemove(FEEDBACK_QUEUE_KEY);
+  }
+  function detectPlatform() {
+    const ua = navigator.userAgent || "";
+    if (/Android/i.test(ua)) return "android";
+    if (/iPhone|iPad/i.test(ua)) return "ios";
+    if (/Windows/i.test(ua)) return "windows";
+    if (/Mac/i.test(ua)) return "macos";
+    if (/Linux/i.test(ua)) return "linux";
+    return "web";
+  }
+  function showFeedback() {
+    $("homeView").hidden = true;
+    $("toolView").hidden = false;
+    $("toolTitle").textContent = "✉ Feedback";
+    $("toolDesc").textContent =
+      "Bug reports and feature requests — no account needed.";
+    const body = $("toolBody");
+    body.innerHTML = "";
+    const core = window.ToolCrateFeedback;
+    const note = el("div", "note-box");
+    note.append(
+      el("p", null, "Report a bug or request a feature. No account " +
+        "needed — your report goes to the ToolCrate team as a private ticket."),
+      el("p", null, "Nothing is sent until you press Send, and you can " +
+        "preview exactly what will be sent. Your files are never included."));
+    body.append(note);
+
+    const kindWrap = el("fieldset", "field wide");
+    kindWrap.append(el("legend", null, "Type"));
+    const kindRow = el("div", "radio-row");
+    const kindInputs = {};
+    [["bug", "Bug report"], ["feature", "Feature request"],
+     ["question", "Question"]].forEach(([value, label]) => {
+      const pill = el("label", "radio-pill");
+      const r = document.createElement("input");
+      r.type = "radio"; r.name = "feedback-kind"; r.value = value;
+      if (value === "bug") r.checked = true;
+      kindInputs[value] = r;
+      pill.append(r, document.createTextNode(label));
+      kindRow.append(pill);
+    });
+    kindWrap.append(kindRow);
+    body.append(kindWrap);
+
+    function field(labelText, control, hint) {
+      const wrap = el("div", "field");
+      const lab = el("label", null, labelText);
+      if (!control.id) control.id = "fb-" + Math.random().toString(36).slice(2, 8);
+      lab.htmlFor = control.id;
+      wrap.append(lab, control);
+      if (hint) wrap.append(el("span", "hint", hint));
+      return wrap;
+    }
+    const title = document.createElement("input");
+    title.type = "text"; title.placeholder = "Short summary";
+    body.append(field("Title", title));
+    const detail = document.createElement("textarea");
+    detail.rows = 7;
+    detail.placeholder = "What happened? What did you expect? " +
+      "Steps to reproduce help a lot.";
+    body.append(field("Details", detail));
+    const email = document.createElement("input");
+    email.type = "text"; email.placeholder = "you@example.com (optional)";
+    email.autocomplete = "email";
+    body.append(field("Email for follow-up", email,
+      "Optional. Only used to reply about this report."));
+    const diagWrap = el("label", "field");
+    const diag = document.createElement("input");
+    diag.type = "checkbox";
+    diagWrap.append(diag, document.createTextNode(
+      " Include diagnostics (app version, platform — never file content)"));
+    body.append(diagWrap);
+    const preview = el("pre", "feedback-preview");
+    preview.hidden = true;
+    body.append(preview);
+    const status = el("div", "status");
+    status.setAttribute("aria-live", "polite");
+    const setStatus = (text, isError) => {
+      status.textContent = text;
+      status.className = "status" + (isError ? " error" : "");
+    };
+    async function buildPayload() {
+      const kind = Object.keys(kindInputs)
+        .find((k) => kindInputs[k].checked) || "bug";
+      return core.buildPayload({
+        product: "toolcrate",
+        kind,
+        title: title.value,
+        body: detail.value,
+        email: email.value,
+        appVersion: cfg.version,
+        platform: detectPlatform(),
+        deviceHash: await feedbackDeviceHash(),
+        includeDiagnostics: diag.checked,
+        diagnostics: diag.checked
+          ? "userAgent: " + (navigator.userAgent || "") : null,
+        submittedAt: new Date().toISOString(),
+      });
+    }
+    const previewBtn = button("Preview what will be sent", async () => {
+      try {
+        preview.textContent =
+          JSON.stringify(await buildPayload(), null, 2);
+        preview.hidden = false;
+        setStatus("", false);
+      } catch (e) { setStatus(e.message, true); }
+    }, true);
+    const sendBtn = button("Send feedback", async (btn) => {
+      btn.disabled = true;
+      try {
+        const payload = await buildPayload();
+        try {
+          const result = await sendFeedbackPayload(payload);
+          setStatus("Thank you — your report was sent" +
+            (result.ticket ? " (ticket " + result.ticket + ")" : "") + ".", false);
+          title.value = ""; detail.value = ""; preview.hidden = true;
+          flushFeedbackQueue().catch(() => {});
+        } catch (sendErr) {
+          const queue = core.enqueue(
+            core.parseQueue(lsGet(FEEDBACK_QUEUE_KEY)), payload);
+          lsSet(FEEDBACK_QUEUE_KEY, JSON.stringify(queue));
+          setStatus("You appear to be offline — your report is saved " +
+            "on this device and will be sent automatically next time " +
+            "ToolCrate can reach the server.", false);
+          title.value = ""; detail.value = ""; preview.hidden = true;
+        }
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    body.append(row(previewBtn, sendBtn), status);
+  }
+
   function route() {
     const m = location.hash.match(/^#\/tool\/(.+)$/);
-    if (m) showTool(decodeURIComponent(m[1])); else showHome();
+    if (m) showTool(decodeURIComponent(m[1]));
+    else if (location.hash === "#/feedback") showFeedback();
+    else showHome();
   }
   $("search").addEventListener("input", () => { if ($("toolView").hidden) renderGrid(); else { location.hash = "#/"; } });
   $("backBtn").addEventListener("click", () => { location.hash = "#/"; });
+  $("feedbackBtn").addEventListener("click", () => { location.hash = "#/feedback"; });
   window.addEventListener("hashchange", route);
   renderSidebar();
   route();
