@@ -225,9 +225,12 @@
     const note = el("div", "note-box");
     note.append(
       el("p", null, "Report a bug or request a feature. No account " +
-        "needed — your report goes to the ToolCrate team as a private ticket."),
-      el("p", null, "Nothing is sent until you press Send, and you can " +
-        "preview exactly what will be sent. Your files are never included."));
+        "needed — your report becomes a public issue in the ToolCrate " +
+        "GitHub repository, where you can follow its progress."),
+      el("p", null, "Because the issue is public, do not include " +
+        "personal information. Nothing is sent until you press Send, " +
+        "you can preview exactly what will be sent, and your files " +
+        "are never included."));
     body.append(note);
 
     const kindWrap = el("fieldset", "field wide");
@@ -264,11 +267,6 @@
     detail.placeholder = "What happened? What did you expect? " +
       "Steps to reproduce help a lot.";
     body.append(field("Details", detail));
-    const email = document.createElement("input");
-    email.type = "text"; email.placeholder = "you@example.com (optional)";
-    email.autocomplete = "email";
-    body.append(field("Email for follow-up", email,
-      "Optional. Only used to reply about this report."));
     const diagWrap = el("label", "field");
     const diag = document.createElement("input");
     diag.type = "checkbox";
@@ -292,7 +290,6 @@
         kind,
         title: title.value,
         body: detail.value,
-        email: email.value,
         appVersion: cfg.version,
         platform: detectPlatform(),
         deviceHash: await feedbackDeviceHash(),
