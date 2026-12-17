@@ -204,7 +204,7 @@ async function waitDownload(namePart, timeout = 15000) {
         calls.fetchUrls.push(String(url));
         if (sc === "error") throw new Error("mock offline");
         const version = sc === "newer" ? cfg.newer : cfg.current;
-        return { ok: true, json: async () => ({ version, notes: "", pub_date: "", platforms: {} }) };
+        return { ok: true, json: async () => ({ version, apkUrl: "https://github.com/appcules/toolcrate/releases/download/v" + version + "/ToolCrate_" + version + "_android.apk" }) };
       };
       window.__TAURI__ = {
         dialog: {
@@ -225,11 +225,11 @@ async function waitDownload(namePart, timeout = 15000) {
       await p.click("#updateBtn");
       await p.waitForFunction(() => window.__androidCalls.opened.length > 0);
       const calls = await p.evaluate(() => window.__androidCalls);
-      assert(calls.fetchUrls[0] === "https://github.com/appcules/toolcrate/releases/latest/download/latest.json", "fetch URL: " + calls.fetchUrls[0]);
+      assert(calls.fetchUrls[0] === "https://licenses.appcules.com/api/toolcrate-latest", "fetch URL: " + calls.fetchUrls[0]);
       assert(calls.confirm.length === 1, "confirm calls: " + calls.confirm.length);
       assert(calls.confirm[0].msg.includes("ToolCrate " + NEWER_VERSION + " is available (you have " + CURRENT_VERSION + ")"), "prompt: " + calls.confirm[0].msg);
       assert(calls.confirm[0].msg.includes("Download it now?"), "prompt: " + calls.confirm[0].msg);
-      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/latest/download/ToolCrate_" + NEWER_VERSION + "_android.apk", "opened: " + calls.opened[0]);
+      assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/download/v" + NEWER_VERSION + "/ToolCrate_" + NEWER_VERSION + "_android.apk", "opened: " + calls.opened[0]);
       const s = await p.$eval("#updateStatus", (e) => e.textContent);
       assert(s.includes("Download started in your browser"), "status: " + s);
     } finally { await p.close(); }
@@ -1037,6 +1037,80 @@ async function waitDownload(namePart, timeout = 15000) {
     const f = await waitDownload("passport-selfie-passport-us.jpg");
     const meta = await sharp(f).metadata();
     assert(meta.width === 600 && meta.height === 600, "manual export after decline " + meta.width + "x" + meta.height);
+  });
+
+  // ---------- Passport Photo camera selfie (issue #18) ----------
+  await gotoTool("passport-photo");
+  await t("Passport Photo: camera capture feeds the export pipeline and stops the stream", async () => {
+    await page.evaluate(() => {
+      // Fake camera: a painted canvas stream (headless Chrome has no
+      // real camera). Track stop() is instrumented to prove the app
+      // releases the camera after capture.
+      window.__camStopped = 0;
+      navigator.mediaDevices.getUserMedia = async () => {
+        const cv = document.createElement("canvas");
+        cv.width = 800; cv.height = 1000;
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = "#e8e8e8"; ctx.fillRect(0, 0, 800, 1000);
+        ctx.fillStyle = "#c98"; ctx.beginPath();
+        ctx.ellipse(400, 420, 150, 200, 0, 0, Math.PI * 2); ctx.fill();
+        const stream = cv.captureStream(5);
+        for (const track of stream.getTracks()) {
+          const orig = track.stop.bind(track);
+          track.stop = () => { window.__camStopped++; orig(); };
+        }
+        return stream;
+      };
+    });
+    await clickBtn("Take selfie");
+    await page.waitForFunction(() => {
+      const v = document.querySelector("#toolBody .passport-camera-video");
+      const panel = document.querySelector("#toolBody .passport-camera");
+      return v && panel && panel.style.display !== "none" && v.videoWidth > 0;
+    }, { timeout: 10000 });
+    const statusText = await page.$eval("#toolBody .passport-camera-status", (e) => e.textContent);
+    assert(statusText.includes("crown line"), "camera guidance: " + statusText);
+    await clickBtn("Capture photo");
+    await page.waitForFunction(() => {
+      const panel = document.querySelector("#toolBody .passport-camera");
+      return panel && panel.style.display === "none" && window.__camStopped > 0;
+    }, { timeout: 10000 });
+    clearDownloads();
+    await clickBtn("Make passport photo");
+    await page.waitForSelector("#toolBody a.dl", { timeout: 10000 });
+    await clickDownloadNamed("selfie-passport-us.jpg");
+    const f = await waitDownload("selfie-passport-us.jpg");
+    const meta = await sharp(f).metadata();
+    assert(meta.width === 600 && meta.height === 600 && meta.density === 300,
+      "camera export meta " + meta.width + "x" + meta.height + " @" + meta.density);
+  });
+
+  await gotoTool("passport-photo");
+  await t("Passport Photo: camera denied / unavailable falls back to file upload", async () => {
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const e = new Error("denied"); e.name = "NotAllowedError"; throw e;
+      };
+    });
+    await clickBtn("Take selfie");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .passport-camera-status");
+      return el && el.textContent.includes("permission was denied");
+    }, { timeout: 10000 });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "mediaDevices", { value: undefined, configurable: true });
+    });
+    await clickBtn("Take selfie");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .passport-camera-status");
+      return el && el.textContent.includes("No camera is available");
+    }, { timeout: 10000 });
+    // Upload path still works after both failures.
+    await upload([path.join(DATA, "passport-selfie.png")]);
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#toolBody .passport-status");
+      return el && el.textContent.includes("Background looks plain");
+    }, { timeout: 10000 });
   });
 
   await browser.close();

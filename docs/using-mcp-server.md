@@ -47,7 +47,7 @@ once they are measured.
 
 ## Before you start
 
-You need the ToolCrate CLI. It ships as `toolcrate-cli-0.6.0.zip`
+You need the ToolCrate CLI. It ships as `toolcrate-cli-0.6.1.zip`
 (Node 18 or later, no install, no dependencies to fetch, works
 fully offline) — download it from the
 [ToolCrate releases page](https://github.com/appcules/toolcrate/releases),
@@ -63,7 +63,7 @@ the full path to the `toolcrate` launcher in that folder:
 Check it works before going further:
 
 ```sh
-./toolcrate --version   # should print 0.6.0
+./toolcrate --version   # should print 0.6.1
 ./toolcrate --list      # should list all 34 tools
 ```
 
@@ -267,7 +267,7 @@ no call has been made.
 **The server shows up, but a tool is missing from the list.**
 
 - The list is generated from the installed CLI, so first check
-  the version: `./toolcrate --version` should be 0.6.0 or later.
+  the version: `./toolcrate --version` should be 0.6.1 or later.
   An older CLI has fewer tools.
 - `toolcrate --list` in a terminal shows what the server should
   offer. If a tool is there but not in the agent, restart the

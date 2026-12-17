@@ -359,11 +359,18 @@
   // Android has no updater plugin (it is desktop-only), so its flow is
   // different — and strictly manual: the app makes NO network request on
   // launch or in the background, ever. Only when the user taps "Check for
-  // updates" does it fetch the same latest.json the desktop updater reads,
-  // compare versions, and — if newer — offer to open the release APK in the
-  // system browser. The browser downloads it; the user taps the file and
+  // updates" does it fetch the latest-version record, compare versions,
+  // and — if newer — offer to open the release APK in the system
+  // browser. The browser downloads it; the user taps the file and
   // the Android system installer does the rest. No silent installs.
-  const LATEST_JSON_URL = "https://github.com/appcules/toolcrate/releases/latest/download/latest.json";
+  //
+  // The version record comes from licenses.appcules.com, NOT GitHub:
+  // GitHub release assets send no CORS header, so a WebView fetch of
+  // latest.json is always blocked on Android (the v0.3.1–v0.6.0 bug).
+  // The licenses endpoint returns { version, apkUrl } with
+  // Access-Control-Allow-Origin: *; its version is bumped per release
+  // server-side (pdfquay server/lib/toolcrate-latest.mjs).
+  const ANDROID_LATEST_URL = "https://licenses.appcules.com/api/toolcrate-latest";
   const RELEASE_DOWNLOAD_BASE = "https://github.com/appcules/toolcrate/releases/latest/download/";
   const UPDATE_FETCH_TIMEOUT_MS = 15000;
   function showUpdateStatus(text) { $("updateStatus").textContent = text; }
@@ -383,17 +390,23 @@
   }
   async function checkForUpdatesAndroid(T, manual) {
     if (!manual) return; // Android: no on-launch network check, ever.
-    let latest = null;
+    let latest = null, apkUrl = null;
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), UPDATE_FETCH_TIMEOUT_MS);
       try {
-        const res = await fetch(LATEST_JSON_URL, { signal: ctrl.signal });
-        if (!res.ok) throw new Error("latest.json HTTP " + res.status);
+        const res = await fetch(ANDROID_LATEST_URL, { signal: ctrl.signal });
+        if (!res.ok) throw new Error("toolcrate-latest HTTP " + res.status);
         const data = await res.json();
         latest = data && data.version;
+        // Only trust an APK URL on our own GitHub release path;
+        // anything else falls back to the constructed latest URL.
+        if (data && typeof data.apkUrl === "string" &&
+            data.apkUrl.startsWith("https://github.com/appcules/toolcrate/releases/download/")) {
+          apkUrl = data.apkUrl;
+        }
       } finally { clearTimeout(timer); }
-      if (!latest) throw new Error("latest.json carried no version");
+      if (!latest) throw new Error("toolcrate-latest carried no version");
     } catch (e) {
       console.warn("Update check failed:", e);
       try {
@@ -419,7 +432,7 @@
     if (!ok) return;
     // Hand off to the system browser: it downloads the APK, the user taps
     // the downloaded file, and the Android installer takes over.
-    const apkUrl = RELEASE_DOWNLOAD_BASE + cfg.name + "_" + latest + "_android.apk";
+    if (!apkUrl) apkUrl = RELEASE_DOWNLOAD_BASE + cfg.name + "_" + latest + "_android.apk";
     try {
       if (T.opener && T.opener.openUrl) await T.opener.openUrl(apkUrl);
       else window.open(apkUrl, "_blank");

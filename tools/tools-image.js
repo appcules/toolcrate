@@ -2325,6 +2325,146 @@
       fixBtn.classList.add("passport-fix-background");
 
 
+      // ---- Camera selfie (issue #18) ----
+      // "Take selfie" opens the device camera with the preset's
+      // compliance guides overlaid; capture feeds the exact same
+      // crop/export pipeline as an uploaded photo. The stream is
+      // stopped on capture, cancel, or leaving the tool — the camera
+      // is never left running. Nothing leaves the device. Where the
+      // camera API is unavailable or permission is denied (some
+      // Android WebViews), the file-upload path remains.
+      const cameraStatus = H.el("p", "note passport-camera-status", "");
+      const cameraPanel = H.el("div", "passport-camera", "");
+      cameraPanel.style.display = "none";
+      const cameraFrame = H.el("div", "passport-camera-frame", "");
+      const cameraVideo = document.createElement("video");
+      cameraVideo.className = "passport-camera-video";
+      cameraVideo.autoplay = true;
+      cameraVideo.playsInline = true;
+      cameraVideo.muted = true;
+      const cameraGuides = document.createElement("canvas");
+      cameraGuides.className = "passport-camera-guides";
+      cameraFrame.append(cameraVideo, cameraGuides);
+      let cameraStream = null;
+
+      function drawCameraGuides() {
+        const guide = core.guide(preset);
+        cameraFrame.style.aspectRatio = preset.outputWidth + " / " + preset.outputHeight;
+        cameraGuides.width = 720;
+        cameraGuides.height = Math.round(720 * preset.outputHeight / preset.outputWidth);
+        const ctx = cameraGuides.getContext("2d");
+        ctx.clearRect(0, 0, cameraGuides.width, cameraGuides.height);
+        const yFor = (mm) => mm / preset.heightMm * cameraGuides.height;
+        ctx.fillStyle = "rgba(217,119,87,0.28)";
+        ctx.fillRect(0, yFor(guide.chinMinMm), cameraGuides.width,
+          Math.max(2, yFor(guide.chinMaxMm) - yFor(guide.chinMinMm)));
+        const line = (y, color, dashed, label) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 3;
+          ctx.setLineDash(dashed ? [10, 8] : []);
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(cameraGuides.width, y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = "bold 22px sans-serif";
+          ctx.textAlign = "left";
+          ctx.lineWidth = 5; ctx.strokeStyle = "rgba(0,0,0,0.65)";
+          ctx.strokeText(label, 10, y - 8);
+          ctx.fillStyle = "#fff";
+          ctx.fillText(label, 10, y - 8);
+        };
+        line(yFor(guide.crownMm), "#d97757", false, "crown");
+        line(yFor(guide.chinTargetMm), "#d97757", true, "chin");
+        line(yFor(guide.eye.official
+          ? (guide.eye.minFromTopMm + guide.eye.maxFromTopMm) / 2
+          : guide.eye.minFromTopMm), "rgba(70,140,220,0.9)", true, "eyes");
+        ctx.strokeStyle = "rgba(255,255,255,0.55)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(cameraGuides.width / 2, 0);
+        ctx.lineTo(cameraGuides.width / 2, cameraGuides.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      function stopCamera() {
+        if (cameraStream) {
+          for (const track of cameraStream.getTracks()) track.stop();
+          cameraStream = null;
+        }
+        cameraVideo.srcObject = null;
+        cameraPanel.style.display = "none";
+        window.removeEventListener("hashchange", stopCamera);
+        window.removeEventListener("pagehide", stopCamera);
+      }
+      function setSelfie(cv, name) {
+        imgCanvas = cv;
+        fname = name;
+        zoom = 1; centerX = 0.5; centerY = 0.42; bgCacheKey = "";
+        alphaMatte = null; fixedCanvas = null; origPixels = null; useFixed = false;
+        fixToggle.checked = false; fixToggleLabel.style.display = "none";
+        packStatus.textContent = "";
+        out.innerHTML = "";
+        draw();
+      }
+      async function startCamera() {
+        cameraStatus.textContent = "";
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          cameraStatus.textContent = "No camera is available in this app/browser — " +
+            "choose a selfie file above instead.";
+          return;
+        }
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } },
+            audio: false,
+          });
+        } catch (e) {
+          cameraStream = null;
+          cameraStatus.textContent = (e && (e.name === "NotAllowedError" || e.name === "SecurityError"))
+            ? "Camera permission was denied — allow camera access for ToolCrate, or choose a selfie file above instead."
+            : "Couldn't open the camera" + (e && e.name === "NotFoundError" ? " (none found)" : "") +
+              " — choose a selfie file above instead.";
+          return;
+        }
+        cameraVideo.srcObject = cameraStream;
+        cameraPanel.style.display = "";
+        drawCameraGuides();
+        cameraStatus.textContent = "Line the top of your head up with the crown line and your chin " +
+          "inside the shaded band, look straight at the camera, then capture. The preview is " +
+          "mirrored like a mirror; the captured photo is not.";
+        window.addEventListener("hashchange", stopCamera);
+        window.addEventListener("pagehide", stopCamera);
+        try { await cameraVideo.play(); } catch (e) { /* autoplay attr covers most webviews */ }
+      }
+      function captureSelfie() {
+        const vw = cameraVideo.videoWidth, vh = cameraVideo.videoHeight;
+        if (!cameraStream || !vw || !vh) {
+          cameraStatus.textContent = "The camera isn't ready yet — wait a moment and capture again.";
+          return;
+        }
+        // Capture exactly the region the guides frame: the largest
+        // preset-shaped centre crop of the camera frame (what the
+        // cover-fit preview shows).
+        const targetAspect = preset.outputWidth / preset.outputHeight;
+        let sw = vw, sh = Math.round(vw / targetAspect);
+        if (sh > vh) { sh = vh; sw = Math.round(vh * targetAspect); }
+        const sx = Math.round((vw - sw) / 2), sy = Math.round((vh - sh) / 2);
+        const cv = document.createElement("canvas");
+        cv.width = sw; cv.height = sh;
+        cv.getContext("2d").drawImage(cameraVideo, sx, sy, sw, sh, 0, 0, sw, sh);
+        stopCamera();
+        cameraStatus.textContent = "";
+        setSelfie(cv, "selfie");
+      }
+      const cameraBtn = H.button("📷 Take selfie", () => startCamera(), true);
+      cameraBtn.classList.add("passport-camera-btn");
+      const captureBtn = H.button("Capture photo", () => captureSelfie());
+      captureBtn.classList.add("passport-capture-btn");
+      const cameraCancelBtn = H.button("Cancel", () => {
+        stopCamera();
+        cameraStatus.textContent = "";
+      }, true);
+      cameraPanel.append(cameraFrame, H.row(captureBtn, cameraCancelBtn));
+
       // Drag / wheel / pinch on the preview.
       const pointers = new Map();
       let lastPinch = 0;
@@ -2364,6 +2504,7 @@
         preset = core.preset(countrySel.value);
         bgCacheKey = "";
         if (alphaMatte) recomposite(); // same matte, new country's colour
+        if (cameraStream) drawCameraGuides();
         draw();
       });
       zoomSlider.addEventListener("input", () => { zoom = (+zoomSlider.value || 100) / 100; draw(); });
@@ -2445,19 +2586,15 @@
         specNote,
         H.dropzone({ accept: "image/*", label: "Drop a selfie here or click to choose", onFiles: async (f) => {
           try {
-            imgCanvas = await decodeSelfie(f);
-            fname = f.name.replace(/\.[^.]+$/, "");
-            zoom = 1; centerX = 0.5; centerY = 0.42; bgCacheKey = "";
-            alphaMatte = null; fixedCanvas = null; origPixels = null; useFixed = false;
-            fixToggle.checked = false; fixToggleLabel.style.display = "none";
-            packStatus.textContent = "";
-            out.innerHTML = "";
-            draw();
+            setSelfie(await decodeSelfie(f), f.name.replace(/\.[^.]+$/, ""));
           } catch (e) {
             status.innerHTML = "";
             status.append(H.el("p", "error", "Couldn't read this image. JPG or PNG works best; for HEIC, convert it first with HEIC to JPG."));
           }
         } }),
+        H.row(cameraBtn),
+        cameraStatus,
+        cameraPanel,
         canvas,
         legend,
         H.row(H.el("label", null, "Zoom:"), zoomSlider, H.el("label", null, "Left–right:"), xSlider, H.el("label", null, "Up–down:"), ySlider),
