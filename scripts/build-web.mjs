@@ -5,9 +5,16 @@
 import { rmSync, mkdirSync, cpSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { ensureModelPack } from "./fetch-model-pack.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
+
+// v0.6.6: the Passport Photo model pack is bundled. Fetch/verify it
+// into vendor/passport-model/ at build time so dist/ (and therefore
+// every installer/APK) contains it and shipped builds never download
+// it from third parties at runtime.
+await ensureModelPack();
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });

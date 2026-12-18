@@ -56,6 +56,18 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # Bundled Passport Photo model pack (v0.6.6): binaries are not in
+      # git; fetch/verify them at build time (cached between runs) so
+      # shipped installers contain the pack and never download it.
+      - name: Cache model pack
+        uses: actions/cache@v4
+        with:
+          path: vendor/passport-model
+          key: passport-model-pack-${{ hashFiles('tools/tools-image.js') }}
+
+      - name: Fetch model pack (build time, SHA-256 verified)
+        run: node scripts/fetch-model-pack.mjs
+
       - name: Build web frontend (dist/)
         run: npm run build:web
 

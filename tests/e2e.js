@@ -1009,7 +1009,7 @@ async function waitDownload(namePart, timeout = 15000) {
 
 
   await gotoTool("passport-photo");
-  await t("Passport Photo: Fix background asks consent with size; declining keeps manual flow", async () => {
+  await t("Passport Photo: Fix background uses bundled pack, no consent/download (v0.6.6)", async () => {
     // Same-hash navigation may keep the previous test's UK/sheet state.
     await page.$eval("#toolBody .passport-country", (e) => {
       e.value = "us";
@@ -1019,25 +1019,25 @@ async function waitDownload(namePart, timeout = 15000) {
     await upload([path.join(DATA, "passport-selfie.png")]);
     await page.waitForSelector("#toolBody .passport-fix-background", { timeout: 10000 });
     await clickBtn("Fix background");
+    // No consent panel exists any more; the bundled pack either fixes
+    // the background or (source checkout without the build-time fetch)
+    // fails with the incomplete-bundle message. Either way the manual
+    // export below must still work.
     await page.waitForFunction(() => {
-      const el = document.querySelector("#toolBody .passport-consent");
-      return el && el.style.display !== "none" && el.textContent.includes("MiB") &&
-        el.textContent.includes("never uploaded");
-    }, { timeout: 10000 });
-    const consent = await page.$eval("#toolBody .passport-consent", (e) => e.textContent);
-    assert(/26\.\d MiB/.test(consent), "consent size: " + consent);
-    await clickBtn("Not now");
-    await page.waitForFunction(() => {
-      const el = document.querySelector("#toolBody .passport-consent");
-      return el && el.style.display === "none";
-    }, { timeout: 10000 });
+      const txt = document.querySelector("#toolBody").innerText;
+      return /Background fixed/.test(txt) || /Background fixing failed/.test(txt);
+    }, { timeout: 90000 });
+    const consent = await page.$("#toolBody .passport-consent");
+    assert(!consent, "consent panel should not exist in bundled build");
+    const body = await page.$eval("#toolBody", (e) => e.textContent);
+    assert(!/Download .* MiB/.test(body), "no download offer should appear: " + body.slice(0, 200));
     clearDownloads();
     await clickBtn("Make passport photo");
     await page.waitForSelector("#toolBody a.dl", { timeout: 10000 });
     await clickDownloadNamed("passport-selfie-passport-us.jpg");
     const f = await waitDownload("passport-selfie-passport-us.jpg");
     const meta = await sharp(f).metadata();
-    assert(meta.width === 600 && meta.height === 600, "manual export after decline " + meta.width + "x" + meta.height);
+    assert(meta.width === 600 && meta.height === 600, "export after fix " + meta.width + "x" + meta.height);
   });
 
   // ---------- Passport Photo camera selfie (issue #18) ----------

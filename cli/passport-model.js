@@ -1,52 +1,40 @@
 // Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Passport Photo model-pack backend (CLI/MCP only — the GUI has its own
-// Cache Storage + worker path in tools/tools-image.js).
+// local-load + worker path in tools/tools-image.js).
 //
-// The pack (ONNX Runtime Web WASM + MODNet + YuNet, ~26.8 MiB) is NOT
-// bundled with ToolCrate. It is downloaded once, only when the user
-// explicitly allows it (--allow-model-download), every file is
-// SHA-256-verified against the manifest in the passport core before
-// use, and it is cached under ~/.cache/toolcrate/ (or
-// $TOOLCRATE_MODEL_DIR). Without the pack, --fix-background and
-// --auto-position fail with instructions; the plain tool never touches
-// the network. See docs/design-passport-photo.md §9.
+// Since v0.6.6 the pack (ONNX Runtime Web WASM + MODNet + YuNet,
+// ~26.8 MiB) is BUNDLED with ToolCrate under vendor/passport-model/
+// (fetched/verified at build time by scripts/fetch-model-pack.mjs).
+// Background fix and auto-position work offline on first use; nothing
+// is ever downloaded at runtime. $TOOLCRATE_MODEL_DIR still overrides
+// the pack location (tests, custom layouts). Every file is size- and
+// SHA-256-verified against the manifest before use.
+// See docs/design-passport-photo.md §9.
 "use strict";
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 
-function cacheDir() {
+function packDir() {
   if (process.env.TOOLCRATE_MODEL_DIR) return process.env.TOOLCRATE_MODEL_DIR;
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
-  return path.join(base, "toolcrate", "passport-model-pack-v1");
+  return path.join(__dirname, "..", "vendor", "passport-model");
 }
+// Back-compat name (tests/tooling may import it).
+function cacheDir() { return packDir(); }
 
 function sha256(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
 
-async function download(url) {
-  if (typeof fetch !== "function") {
-    throw new Error("Model-pack download needs Node 18+ (global fetch). " +
-      "Download the files listed in docs/design-passport-photo.md manually into " + cacheDir() + " instead.");
-  }
-  const res = await fetch(url, {
-    headers: { "user-agent": "toolcrate-cli" },
-    signal: AbortSignal.timeout(10 * 60 * 1000),
-  });
-  if (!res.ok) throw new Error("download failed (HTTP " + res.status + ") for " + url);
-  return Buffer.from(await res.arrayBuffer());
-}
-
-// Verify (and optionally fetch) every pack file. Returns { dir, files }
-// with absolute paths keyed by manifest id. Throws with plain-language
-// instructions when the pack is absent and downloading was not allowed.
+// Verify every bundled pack file. Returns { dir, files } with absolute
+// paths keyed by manifest id. Throws with plain-language instructions
+// when the bundle is incomplete (e.g. a source checkout that has not
+// run the build-time fetch yet).
 async function ensurePack(core, opts) {
   const pack = core.MODEL_PACK;
-  const dir = cacheDir();
+  const dir = packDir();
   const files = {};
-  const missing = [];
+  const bad = [];
   for (const f of pack.files) {
     const p = path.join(dir, f.name);
     files[f.id] = p;
@@ -55,31 +43,17 @@ async function ensurePack(core, opts) {
       const bytes = fs.readFileSync(p);
       ok = bytes.length === f.bytes && sha256(bytes) === f.sha256;
     } catch (e) { ok = false; }
-    if (!ok) missing.push(f);
+    if (!ok) bad.push(f.name);
   }
-  if (!missing.length) return { dir, files, downloaded: false };
-  const mib = (pack.totalBytes / 1048576).toFixed(1);
-  if (!opts || !opts.allowDownload) {
+  if (bad.length) {
     throw new Error(
-      "The background-fix model pack (" + mib + " MiB: ONNX Runtime + MODNet + YuNet) " +
-      "is not downloaded yet, and ToolCrate never downloads anything without your say-so. " +
-      "Re-run with --allow-model-download to fetch it once from the pinned, " +
-      "SHA-256-verified URLs in docs/design-passport-photo.md; it is cached in " + dir +
-      " and works offline afterwards. Without it, drop --fix-background/--auto-position " +
-      "and the tool works exactly as before.");
+      "The bundled background-fix model pack is incomplete in " + dir +
+      " (missing or failed SHA-256 verification: " + bad.join(", ") + "). " +
+      "In a release build this means the install is damaged — reinstall ToolCrate. " +
+      "In a source checkout, run `node scripts/fetch-model-pack.mjs` once to fetch " +
+      "and verify the pack at build time. ToolCrate never downloads it at runtime.");
   }
-  fs.mkdirSync(dir, { recursive: true });
-  for (const f of missing) {
-    const bytes = await download(f.url);
-    if (bytes.length !== f.bytes || sha256(bytes) !== f.sha256) {
-      throw new Error("Downloaded " + f.name + " failed SHA-256 verification — refusing to use it. " +
-        "Expected " + f.sha256 + ", got " + sha256(bytes) + " (" + bytes.length + " bytes).");
-    }
-    const tmp = files[f.id] + ".tmp-" + process.pid;
-    fs.writeFileSync(tmp, bytes);
-    fs.renameSync(tmp, files[f.id]);
-  }
-  return { dir, files, downloaded: true };
+  return { dir, files, downloaded: false };
 }
 
 let ortPromise = null;
@@ -130,4 +104,4 @@ async function detectFace(core, img, opts) {
   return core.decodeYuNet(outputs, img.width, img.height);
 }
 
-module.exports = { cacheDir, ensurePack, matte, detectFace };
+module.exports = { cacheDir, packDir, ensurePack, matte, detectFace };

@@ -221,7 +221,7 @@ function solidImage(w, h, [r, g, b]) {
     assert(yt[0] === 128 && yt[2] === 255, "yunet BGR order " + yt[0] + "," + yt[2]);
   });
 
-  await t("model pack manifest: pinned https URLs, SHA-256, sizes add up", async () => {
+  await t("model pack manifest: pinned build-time URLs, SHA-256, sizes add up", async () => {
     const pack = core.MODEL_PACK;
     assert(pack.files.length === 5, "pack files " + pack.files.length);
     let sum = 0;
@@ -238,37 +238,45 @@ function solidImage(w, h, [r, g, b]) {
     for (const id of ["ort-js", "ort-wasm", "ort-glue", "modnet", "yunet"]) assert(ids.includes(id), "missing " + id);
   });
 
-  await t("CSP connect-src allows every model-pack host + redirect host (issue #19)", async () => {
-    // The GUI downloads the pack with WebView fetch, so every pack URL
-    // host — and every host those URLs redirect to — must be in the
-    // Tauri CSP connect-src, or the download is silently blocked.
+  await t("CSP connect-src excludes every model-pack host (bundled since v0.6.6)", async () => {
+    // The pack ships inside the app; runtime must never fetch it from
+    // jsDelivr/Hugging Face/GitHub media. The CSP is the enforcement:
+    // none of the manifest's build-time provenance hosts may appear in
+    // connect-src, so even a regression to runtime download is blocked.
     const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
-    const csp = conf.app.security.csp;
-    const connect = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith("connect-src"));
+    const connect = conf.app.security.csp.split(";").map((x) => x.trim())
+      .find((x) => x.startsWith("connect-src"));
     assert(connect, "no connect-src in CSP");
-    const allowed = connect.split(/\s+/).slice(1);
-    const hostAllowed = (host) => allowed.some((src) => {
-      const m = src.match(/^https:\/\/(\*\.)?(.+)$/);
-      if (!m) return false;
-      return m[1] ? host.endsWith("." + m[2]) : host === m[2];
-    });
     for (const f of core.MODEL_PACK.files) {
       const host = new URL(f.url).host;
-      assert(hostAllowed(host), f.id + " host " + host + " not in CSP connect-src: " + connect);
-      for (const rh of f.redirectHosts || []) {
-        const probe = rh.startsWith("*.") ? "x." + rh.slice(2) : rh;
-        assert(hostAllowed(probe), f.id + " redirect host " + rh + " not in CSP connect-src: " + connect);
-      }
+      assert(!connect.includes(host), f.id + " host " + host + " must not be in CSP connect-src: " + connect);
+    }
+    for (const host of ["cdn.jsdelivr.net", "huggingface.co", "cdn.hf.co", "media.githubusercontent.com"]) {
+      assert(!connect.includes(host), host + " must not be in CSP connect-src: " + connect);
     }
   });
 
-  await t("model-pack URLs avoid known CORS-broken redirect forms (issues #20/#21)", async () => {
-    // github.com/.../raw/... 302-redirects without a usable
-    // Access-Control-Allow-Origin, so WebView fetch blocks it even
-    // when the final host is in the CSP. Use direct media URLs.
+  await t("bundled pack files on disk verify against manifest (when fetched)", async () => {
+    // vendor/passport-model/ is populated at build time by
+    // scripts/fetch-model-pack.mjs (binaries not in git). When present,
+    // every file must match the manifest exactly; when absent, say so
+    // plainly instead of silently passing a bundle check.
+    const crypto = require("crypto");
+    const dir = path.join(ROOT, "vendor", "passport-model");
+    const present = core.MODEL_PACK.files.filter((f) => fs.existsSync(path.join(dir, f.name)));
+    if (!present.length) {
+      console.log("     (skipped: run node scripts/fetch-model-pack.mjs to populate vendor/passport-model/)");
+      return;
+    }
+    assert(present.length === core.MODEL_PACK.files.length,
+      "partial bundle: " + present.map((f) => f.id).join(","));
     for (const f of core.MODEL_PACK.files) {
-      assert(!/^https:\/\/github\.com\/[^/]+\/[^/]+\/raw\//.test(f.url),
-        f.id + " uses github.com raw redirect (CORS-broken): " + f.url);
+      const bytes = fs.readFileSync(path.join(dir, f.name));
+      assert(bytes.length === f.bytes, f.id + " bytes " + bytes.length);
+      assert(crypto.createHash("sha256").update(bytes).digest("hex") === f.sha256, f.id + " sha256");
+    }
+    for (const notice of ["NOTICE.md", "LICENSE-modnet.txt", "LICENSE-yunet.txt", "LICENSE-onnxruntime.txt"]) {
+      assert(fs.existsSync(path.join(dir, notice)), "missing " + notice);
     }
   });
 
@@ -290,28 +298,31 @@ function solidImage(w, h, [r, g, b]) {
       "script-src must allow wasm compilation");
   });
 
-  await t("CSP e2e: Fix Background under exact app CSP (opt-in, issue #22)", async () => {
-    // Serves the real app with the exact tauri.conf.json CSP header,
-    // intercepts pack downloads with real files from TOOLCRATE_MODEL_DIR,
-    // and runs Fix Background end-to-end in headless Chrome. This is
-    // the test whose absence let #19/#20/#21/#22 ship in sequence.
-    //   TOOLCRATE_CSP_E2E=1 TOOLCRATE_MODEL_DIR=/path/to/pack node tests/passport-photo.js
-    const cacheDir = process.env.TOOLCRATE_MODEL_DIR;
-    const seeded = cacheDir && core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(cacheDir, f.name)));
+  await t("CSP e2e: Fix Background bundled under exact app CSP, zero external fetch (opt-in)", async () => {
+    // Serves the real app with the exact tauri.conf.json CSP header and
+    // runs Fix Background end-to-end in headless Chrome using ONLY the
+    // bundled vendor/passport-model/ files. Every non-localhost request
+    // is aborted and recorded; the test fails if any occurs — proving
+    // no third-party download happens at runtime (v0.6.6 bundling).
+    //   TOOLCRATE_CSP_E2E=1 node tests/passport-photo.js
+    // (pack must be fetched first: node scripts/fetch-model-pack.mjs)
+    const packDir = path.join(ROOT, "vendor", "passport-model");
+    const seeded = core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(packDir, f.name)));
     if (!process.env.TOOLCRATE_CSP_E2E || !seeded) {
-      console.log("     (skipped: set TOOLCRATE_CSP_E2E=1 and TOOLCRATE_MODEL_DIR to a seeded pack cache)");
+      console.log("     (skipped: set TOOLCRATE_CSP_E2E=1 and fetch the pack into vendor/passport-model/)");
       return;
     }
     const http = require("http");
     const puppeteer = require("puppeteer");
     const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
-    const byBasename = {};
-    for (const f of core.MODEL_PACK.files) byBasename[path.basename(new URL(f.url).pathname)] = path.join(cacheDir, f.name);
-    const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".png": "image/png" };
+    const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".png": "image/png", ".wasm": "application/wasm", ".onnx": "application/octet-stream" };
+    const served = [];
     const server = http.createServer((req, res) => {
-      const p = path.join(ROOT, req.url === "/" ? "index.html" : req.url.split("?")[0]);
+      const rel = req.url === "/" ? "index.html" : decodeURIComponent(req.url.split("?")[0]).replace(/^\//, "");
+      const p = path.join(ROOT, rel);
       fs.readFile(p, (err, buf) => {
         if (err) { res.writeHead(404); return res.end(); }
+        served.push(rel);
         res.writeHead(200, { "Content-Type": MIME[path.extname(p)] || "application/octet-stream",
           "Content-Security-Policy": conf.app.security.csp });
         res.end(buf);
@@ -320,15 +331,14 @@ function solidImage(w, h, [r, g, b]) {
     await new Promise((r) => server.listen(0, r));
     const port = server.address().port;
     const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
+    const external = [];
     try {
       const page = await browser.newPage();
       await page.setRequestInterception(true);
       page.on("request", (req) => {
-        const hit = Object.keys(byBasename).find((k) => req.url().includes(k));
-        if (hit && !req.url().startsWith("http://localhost")) {
-          req.respond({ status: 200, contentType: "application/octet-stream",
-            headers: { "Access-Control-Allow-Origin": "*" }, body: fs.readFileSync(byBasename[hit]) });
-        } else req.continue();
+        const u = req.url();
+        if (u.startsWith("http://localhost") || u.startsWith("blob:") || u.startsWith("data:")) req.continue();
+        else { external.push(u); req.abort(); }
       });
       await page.goto("http://localhost:" + port + "/#/tool/passport-photo", { waitUntil: "networkidle0" });
       await page.waitForSelector("#toolBody > *");
@@ -343,8 +353,6 @@ function solidImage(w, h, [r, g, b]) {
         throw new Error("button not found: " + text);
       };
       await clickBtn("Fix background");
-      await new Promise((r) => setTimeout(r, 1000));
-      await clickBtn("Download");
       const deadline = Date.now() + 90000;
       let outcome = "timeout";
       while (Date.now() < deadline) {
@@ -355,6 +363,14 @@ function solidImage(w, h, [r, g, b]) {
         await new Promise((r) => setTimeout(r, 1000));
       }
       assert(outcome === "ok", "Fix Background under app CSP: " + outcome);
+      assert(external.length === 0, "external requests attempted: " + external.join(", "));
+      for (const f of core.MODEL_PACK.files) {
+        if (f.id === "yunet") continue; // fix-background loads modnet+runtime; yunet is auto-position
+        assert(served.includes("vendor/passport-model/" + f.name),
+          f.id + " not served from bundle; served: " + served.join(", "));
+      }
+      console.log("     (external requests: 0; pack served locally: " +
+        served.filter((x) => x.startsWith("vendor/passport-model/")).join(", ") + ")");
     } finally {
       await browser.close();
       server.close();
@@ -425,7 +441,7 @@ function solidImage(w, h, [r, g, b]) {
     assert(core.decodeYuNet(outputs, 1000, 1250, 0.95) === null, "threshold respected");
   });
 
-  await t("CLI: --fix-background without pack/consent fails clearly, downloads nothing", async () => {
+  await t("CLI: --fix-background with incomplete bundle fails clearly, downloads nothing", async () => {
     const dir = tmp();
     const emptyCache = tmp();
     const r = spawnSync(process.execPath,
@@ -434,21 +450,22 @@ function solidImage(w, h, [r, g, b]) {
       { cwd: ROOT, encoding: "utf8", timeout: 120000,
         env: { ...process.env, TOOLCRATE_MODEL_DIR: emptyCache } });
     assert(r.status !== 0, "should fail without pack, exit " + r.status);
-    assert(/--allow-model-download/.test(r.stderr), "error should name consent flag: " + r.stderr);
-    assert(/26\.\d MiB/.test(r.stderr), "error should state size: " + r.stderr);
-    assert(fs.readdirSync(emptyCache).length === 0, "nothing downloaded without consent");
+    assert(/bundled background-fix model pack is incomplete/.test(r.stderr), "error should explain bundle: " + r.stderr);
+    assert(/never downloads it at runtime/.test(r.stderr), "error should state no runtime download: " + r.stderr);
+    assert(fs.readdirSync(emptyCache).length === 0, "nothing downloaded");
     assert(!fs.existsSync(path.join(dir, "passport-selfie-passport-france.jpg")), "no output written");
   });
 
-  await t("CLI: real background fix + auto-position (only when pack cache is seeded)", async () => {
-    const cacheDir = process.env.TOOLCRATE_MODEL_DIR;
-    const seeded = cacheDir && core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(cacheDir, f.name)));
-    if (!seeded) { console.log("     (skipped: set TOOLCRATE_MODEL_DIR to a seeded model-pack cache to run)"); return; }
+  await t("CLI: real background fix + auto-position from bundled pack (no flag, no env)", async () => {
+    const packDir = path.join(ROOT, "vendor", "passport-model");
+    const seeded = core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(packDir, f.name)));
+    if (!seeded) { console.log("     (skipped: run node scripts/fetch-model-pack.mjs to populate the bundle)"); return; }
     const dir = tmp();
     const r = spawnSync(process.execPath,
       [CLI, "passport-photo", path.join(DATA, "passport-selfie.png"),
        "--country", "france", "--fix-background", "--auto-position", "--out-dir", dir, "--json"],
-      { cwd: ROOT, encoding: "utf8", timeout: 180000, env: process.env });
+      { cwd: ROOT, encoding: "utf8", timeout: 180000,
+        env: { ...process.env, TOOLCRATE_MODEL_DIR: "" } });
     assert(r.status === 0, "exit " + r.status + ": " + r.stderr);
     const data = JSON.parse(r.stdout).results[0].data;
     assert(data.backgroundFixed && data.backgroundFixed.applied, "backgroundFixed in json");

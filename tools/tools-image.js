@@ -1157,8 +1157,9 @@
   // sheet layout/composition and density metadata are pure core code
   // shared by GUI, CLI and MCP; only decode/encode engines differ
   // (Canvas in the GUI, the raster backend in the CLI). Background
-  // replacement + face auto-position use an opt-in model pack that is
-  // downloaded once, SHA-256-verified and cached — never bundled.
+  // replacement + face auto-position use the bundled model pack
+  // (v0.6.6): fetched/verified at build time, shipped in the app,
+  // loaded from local files — never downloaded at runtime.
   const PASSPORT_PRESETS = [
     { id: "us", label: "United States — passport", widthMm: 50.8, heightMm: 50.8, outputWidth: 600, outputHeight: 600, dpi: 300,
       headMinMm: 25, headMaxMm: 35, targetHeadMm: 30, crownTopMm: 5, eyeFromBottomMm: [28.6, 34.9],
@@ -1325,12 +1326,14 @@
       sample: { r: Math.round(r), g: Math.round(g), b: Math.round(b), luminance: Math.round(lum), spread: Math.round(spread) },
     };
   }
-  // ---- Background fix: opt-in model pack (design-passport-photo.md §9) ----
-  // Nothing here is bundled with the app. On explicit user consent the
-  // pack is downloaded once from the pinned URLs below, every file is
-  // SHA-256-verified before use, and it is cached locally (Cache Storage
-  // in the GUI, a cache directory for the CLI). Without the pack the
-  // tool is exactly the v1 manual flow. Licences verified Dec 12, 2026:
+  // ---- Background fix: bundled model pack (design-passport-photo.md §9) ----
+  // Since v0.6.6 the pack ships inside the app under
+  // vendor/passport-model/ (binaries fetched at build time by
+  // scripts/fetch-model-pack.mjs from the pinned URLs below and
+  // SHA-256-verified there; the GUI re-verifies on load). Runtime
+  // never downloads anything: background fix works offline on first
+  // use. The URLs remain as build-time provenance only. Licences
+  // verified Dec 12, 2026:
   // MODNet code+models Apache-2.0 (upstream README), Xenova ONNX
   // conversion card Apache-2.0, YuNet MIT (opencv_zoo model dir),
   // ONNX Runtime Web MIT.
@@ -1351,17 +1354,10 @@
         license: "MIT", what: "ONNX Runtime Web 1.31.1 (WASM glue)" },
       { id: "modnet", name: "modnet-fp16.onnx", bytes: 12984781,
         url: "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model_fp16.onnx",
-        // huggingface.co redirects resolve downloads to its CDN; the
-        // Tauri CSP connect-src must allow both (issue #19 regression
-        // test in tests/passport-photo.js enforces this).
-        redirectHosts: ["*.cdn.hf.co"],
         sha256: "25f165da9bfd30830a575f1f0490f1acd995975cb349bc02f3d79332e1fe5cf6",
         license: "Apache-2.0", what: "MODNet portrait-matting model (fp16 ONNX)" },
       { id: "yunet", name: "yunet-2023mar.onnx", bytes: 232589,
-        // Direct media URL, NOT github.com/.../raw/...: that 302
-        // redirect carries no usable Access-Control-Allow-Origin, so
-        // WebView fetch blocks it even though the final host is in the
-        // CSP (issues #20/#21). raw.githubusercontent.com and jsDelivr
+        // Direct media URL: raw.githubusercontent.com and jsDelivr
         // serve the Git LFS pointer for this file, not the model.
         url: "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
         sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
@@ -1732,18 +1728,18 @@
         { name: "center-x", kind: "tool", type: "number", default: 50, metavar: "<0-100>", help: "Crop centre, percent of image width." },
         { name: "center-y", kind: "tool", type: "number", default: 42, metavar: "<0-100>", help: "Crop centre, percent of image height." },
         { name: "fix-background", kind: "tool", type: "boolean", default: false,
-          help: "Replace the background with the preset's required colour (MODNet portrait matting, on-device). Needs the opt-in model pack — see --allow-model-download. Some authorities reject altered photos; a warning is included in the result." },
+          help: "Replace the background with the preset's required colour (MODNet portrait matting, on-device, bundled model pack — works offline). Some authorities reject altered photos; a warning is included in the result." },
         { name: "auto-position", kind: "tool", type: "boolean", default: false,
-          help: "Detect the face (YuNet, on-device) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y. Needs the opt-in model pack." },
+          help: "Detect the face (YuNet, on-device, bundled model pack) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y." },
         { name: "allow-model-download", kind: "tool", type: "boolean", default: false,
-          help: "Allow the one-time download of the background-fix model pack (26.8 MiB: ONNX Runtime + MODNet + YuNet) from pinned, SHA-256-verified URLs. Cached locally; offline afterwards. Without this flag nothing is ever downloaded." },
+          help: "Deprecated no-op, kept for script compatibility: since v0.6.6 the model pack is bundled with ToolCrate and nothing is ever downloaded." },
       ],
       examples: [
         "toolcrate passport-photo selfie.jpg --country us -o passport.jpg",
         "toolcrate passport-photo selfie.jpg --country uk --sheet 4x6",
         "toolcrate passport-photo selfie.jpg --country india-oci --out-dir out",
         "toolcrate passport-photo selfie.png --country china --to png --zoom 1.4 --center-y 42",
-        "toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position --allow-model-download",
+        "toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position",
       ],
       smoke: { argv: ["{DATA}/passport-selfie.png", "--country", "us"] },
       async run(ctx) {
@@ -1759,7 +1755,7 @@
         let img = R.applyOrientation(decoded, orientation);
         let zoom = ctx.opts.zoom, centerX = ctx.opts.centerX, centerY = ctx.opts.centerY;
         let face = null;
-        const modelOpts = { allowDownload: !!ctx.opts.allowModelDownload };
+        const modelOpts = {}; // bundled pack; --allow-model-download is a deprecated no-op
         if (ctx.opts.autoPosition) {
           if (!ctx.backends.passportModel) throw new Error("Auto-position is not available in this build.");
           face = await ctx.backends.passportModel.detectFace(core, img, modelOpts);
@@ -2029,10 +2025,10 @@
           if (t.warning) status.append(H.el("p", "error passport-warning", "⚠ " + t.warning));
         };
         try {
-          // YuNet from the model pack when it is already cached; the
-          // platform FaceDetector when it exists (no download); else
-          // the consent panel for the pack. Manual framing always works.
-          if (await cachedPackFiles()) {
+          // Bundled YuNet (v0.6.6: pack ships in the app, works
+          // offline first use); platform FaceDetector as fallback if
+          // the model path fails. Manual framing always works.
+          try {
             packStatus.textContent = "Detecting face on this device…";
             const sample = pixelsOf(imgCanvas, 640, 640);
             const tensor = core.rgbaToTensor(
@@ -2047,8 +2043,8 @@
             }
             applyBox(face.box);
             return;
-          }
-          if (window.FaceDetector) {
+          } catch (modelErr) {
+            if (!window.FaceDetector) throw modelErr;
             const detector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
             const faces = await detector.detect(imgCanvas);
             if (!faces || !faces.length) {
@@ -2060,20 +2056,6 @@
             applyBox({ x: box.x, y: box.y, width: box.width, height: box.height });
             return;
           }
-          packStatus.textContent = "Detecting face on this device…";
-          const sample = pixelsOf(imgCanvas, 640, 640);
-          const tensor = core.rgbaToTensor(
-            { data: sample.data, width: 640, height: 640 }, 640, 640, "yunet");
-          const outputs = await runModel("yunet", tensor, [1, 3, 640, 640]);
-          packStatus.textContent = "";
-          if (!outputs) return; // declined download
-          const face = core.decodeYuNet(outputs, imgCanvas.width, imgCanvas.height);
-          if (!face) {
-            status.innerHTML = "";
-            status.append(H.el("p", "error", "No face detected — position the photo manually with the guides."));
-            return;
-          }
-          applyBox(face.box);
         } catch (e) {
           packStatus.textContent = "";
           status.innerHTML = "";
@@ -2083,18 +2065,16 @@
       }, true);
       const resetBtn = H.button("Reset framing", () => { zoom = 1; centerX = 0.5; centerY = 0.42; draw(); }, true);
 
-      // ---- Background fix + face auto-position (opt-in model pack) ----
-      // The pack (ONNX Runtime WASM + MODNet + YuNet) is downloaded once
-      // with explicit consent, SHA-256-verified, cached in Cache
-      // Storage, and run in a worker. Declining leaves the v1 manual
-      // flow untouched. See design-passport-photo.md §9.
+      // ---- Background fix + face auto-position (bundled model pack) ----
+      // The pack (ONNX Runtime WASM + MODNet + YuNet) ships inside the
+      // app (vendor/passport-model/); files are loaded locally,
+      // SHA-256-verified, and run in a worker. No download, no consent
+      // panel, works offline on first use. See design-passport-photo.md §9.
       let alphaMatte = null, fixedCanvas = null, origPixels = null, useFixed = false;
       let packFiles = null, modelWorker = null, modelBusy = false, workerSeq = 0;
       const workerPending = new Map();
 
       const packStatus = H.el("p", "note passport-pack-status", "");
-      const consentPanel = H.el("div", "passport-consent", "");
-      consentPanel.style.display = "none";
       const fixToggleLabel = H.el("label", "passport-fix-toggle", "");
       const fixToggle = document.createElement("input");
       fixToggle.type = "checkbox";
@@ -2110,141 +2090,34 @@
         const digest = await crypto.subtle.digest("SHA-256", buf);
         return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
       }
-      // One cached pack file, SHA-256-verified, or null. Files are
-      // cached individually as they download, so an interrupted pack
-      // download resumes instead of starting over (issues #20/#21:
-      // ~26.5 MiB had downloaded before the last file failed).
-      async function cachedPackFile(cache, f) {
-        if (!cache) return null;
-        try {
-          const hit = await cache.match(f.url);
-          if (!hit) return null;
-          const buf = await hit.arrayBuffer();
-          if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
-            await cache.delete(f.url);
-            return null;
-          }
-          return buf;
-        } catch (e) { return null; }
-      }
-      async function openPackCache() {
-        try { return window.caches ? await caches.open(core.MODEL_PACK.id) : null; }
-        catch (e) { return null; }
-      }
-      // Whatever verified files are already cached (possibly partial).
-      async function partialCachedPack() {
-        const cache = await openPackCache();
-        const found = {};
-        let bytes = 0;
-        for (const f of core.MODEL_PACK.files) {
-          const buf = await cachedPackFile(cache, f);
-          if (buf) { found[f.id] = buf; bytes += f.bytes; }
-        }
-        return { files: found, bytes };
-      }
-      async function cachedPackFiles() {
+      // Load the bundled pack from local app files (vendor/passport-model/,
+      // copied into dist/ at build time). Each file is size- and
+      // SHA-256-verified against the manifest before use, exactly as
+      // the old download path verified — a corrupt bundle fails loudly
+      // instead of running unverified code. No network is touched:
+      // the CSP no longer allows the old download hosts at all.
+      async function ensurePack() {
         if (packFiles) return packFiles;
-        const partial = await partialCachedPack();
-        if (Object.keys(partial.files).length !== core.MODEL_PACK.files.length) return null;
-        packFiles = partial.files;
-        return packFiles;
-      }
-      function askPackConsent(remainingBytes) {
-        return new Promise((resolve) => {
-          const mib = ((remainingBytes == null ? core.MODEL_PACK.totalBytes : remainingBytes) / 1048576).toFixed(1);
-          consentPanel.innerHTML = "";
-          consentPanel.append(
-            H.el("p", "note", "Background fixing runs a portrait-matting model (MODNet) and a face detector (YuNet) " +
-              "entirely on this device. They are not bundled with ToolCrate: a " + mib + " MiB download " +
-              (remainingBytes != null && remainingBytes < core.MODEL_PACK.totalBytes
-                ? "(the rest of the pack — the rest is already downloaded) " : "(one-time) ") +
-              "(ONNX Runtime + models, MIT / Apache-2.0) from pinned, SHA-256-verified URLs, then cached for " +
-              "offline use. Your photo is never uploaded. Without the download, position the photo manually " +
-              "and retake against the specified plain background."),
-          );
-          const yes = H.button("Download " + mib + " MiB & continue", () => {
-            consentPanel.style.display = "none"; resolve(true);
-          });
-          const no = H.button("Not now", () => {
-            consentPanel.style.display = "none"; resolve(false);
-          }, true);
-          consentPanel.append(H.row(yes, no));
-          consentPanel.style.display = "";
-        });
-      }
-      async function downloadPack() {
         const files = {};
-        let done = 0;
-        const total = core.MODEL_PACK.totalBytes;
-        const cache = await openPackCache();
         for (const f of core.MODEL_PACK.files) {
-          // Resume: reuse an already-cached, verified file instead of
-          // re-downloading it after an earlier failure.
-          const cachedBuf = await cachedPackFile(cache, f);
-          if (cachedBuf) {
-            files[f.id] = cachedBuf;
-            done += f.bytes;
-            packStatus.textContent = "Model pack: " + f.name + " already downloaded — " +
-              (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
-            continue;
-          }
-          const host = new URL(f.url).host;
-          packStatus.textContent = "Downloading model pack: " + f.name + " from " + host + "…";
-          let res;
+          const path = "vendor/passport-model/" + f.name;
+          let buf;
           try {
-            res = await fetch(f.url);
+            const res = await fetch(path);
+            if (!res.ok) throw new Error("HTTP " + res.status);
+            buf = await res.arrayBuffer();
           } catch (e) {
-            // A TypeError here means the request never completed:
-            // offline, DNS, or the app's CSP/firewall blocked the host
-            // (issue #19 was exactly this, silently). Name the file
-            // and host so the failure is diagnosable from a screenshot.
-            throw new Error("Could not download " + f.name + " from " + host +
-              " — the connection was blocked or failed (" + (e.message || e) +
-              "). Check your internet connection and try again.");
+            throw new Error("Bundled model file " + f.name + " could not be loaded from " +
+              path + " (" + (e.message || e) + "). This build may be incomplete — " +
+              "reinstall ToolCrate, or retake against the specified plain background.");
           }
-          if (!res.ok) throw new Error("Download failed (HTTP " + res.status + ") for " + f.name + " from " + host + ".");
-          const chunks = [];
-          const reader = res.body && res.body.getReader ? res.body.getReader() : null;
-          try {
-            if (reader) {
-              for (;;) {
-                const { done: finished, value } = await reader.read();
-                if (finished) break;
-                chunks.push(value);
-                done += value.byteLength;
-                packStatus.textContent = "Downloading model pack… " +
-                  (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
-              }
-            } else {
-              const buf = await res.arrayBuffer();
-              chunks.push(new Uint8Array(buf));
-              done += buf.byteLength;
-            }
-          } catch (e) {
-            throw new Error("Download of " + f.name + " from " + host +
-              " was interrupted (" + (e.message || e) + "). Check your internet connection and try again.");
-          }
-          const buf = await new Blob(chunks).arrayBuffer();
           if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
-            throw new Error("Downloaded " + f.name + " failed SHA-256 verification — refusing to use it.");
+            throw new Error("Bundled model file " + f.name + " failed SHA-256 verification — refusing to use it.");
           }
           files[f.id] = buf;
-          if (cache) { try { await cache.put(f.url, new Response(buf)); } catch (e) { /* memory-only */ } }
         }
-        packStatus.textContent = cache
-          ? "Model pack downloaded, verified and cached for offline use."
-          : "Model pack downloaded and verified (kept in memory for this session only).";
         packFiles = files;
         return files;
-      }
-      // Returns pack files, or null when the user declines the download.
-      async function ensurePack() {
-        const cached = await cachedPackFiles();
-        if (cached) return cached;
-        const partial = await partialCachedPack();
-        const remaining = core.MODEL_PACK.totalBytes - partial.bytes;
-        if (!(await askPackConsent(remaining))) return null;
-        return downloadPack();
       }
       function passportWorkerMain() {
         let sessions = {};
@@ -2316,7 +2189,6 @@
       // Returns { outputName: Float32Array }.
       async function runModel(model, tensorData, dims) {
         const files = await ensurePack();
-        if (!files) return null;
         if (!modelWorker) modelWorker = await startModelWorker(files);
         const id = ++workerSeq;
         const dataCopy = tensorData.slice();
@@ -2358,7 +2230,6 @@
             { data: sample.data, width: size.width, height: size.height }, size.width, size.height, "modnet");
           packStatus.textContent = "Fixing background on this device…";
           const outputs = await runModel("modnet", tensor, [1, 3, size.height, size.width]);
-          if (!outputs) { packStatus.textContent = ""; return; } // declined download
           const alpha = outputs[Object.keys(outputs)[0]];
           alphaMatte = core.refineAlpha(
             core.resizeAlpha(alpha, size.width, size.height, imgCanvas.width, imgCanvas.height),
@@ -2659,7 +2530,6 @@
         legend,
         H.row(H.el("label", null, "Zoom:"), zoomSlider, H.el("label", null, "Left–right:"), xSlider, H.el("label", null, "Up–down:"), ySlider),
         H.row(autoBtn, fixBtn, fixToggleLabel, resetBtn),
-        consentPanel,
         packStatus,
         status,
         H.row(H.el("label", null, "Format:"), formatSel, H.el("label", null, "JPG quality (%):"), quality, sheetSel),

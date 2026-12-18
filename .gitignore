@@ -8,3 +8,11 @@ tests/downloads/
 keystore.properties
 *.log
 node_modules
+
+# Passport Photo model pack binaries (~26.8 MiB): fetched/verified at
+# build time by scripts/fetch-model-pack.mjs, bundled into shipped
+# builds, never committed. Notices/licences beside them are committed.
+vendor/passport-model/*.onnx
+vendor/passport-model/*.wasm
+vendor/passport-model/*.mjs
+vendor/passport-model/ort.wasm.min.js

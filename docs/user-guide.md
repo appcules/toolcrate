@@ -1,6 +1,6 @@
 # ToolCrate User Guide
 
-For ToolCrate v0.6.5 — 34 tools.
+For ToolCrate v0.6.6 — 34 tools.
 
 ToolCrate is a local-first toolbox: everyday file, PDF, image, data and text
 tools that run **entirely on your device**. No uploads, no sign-up, no
@@ -323,7 +323,7 @@ account is all you need.
 
 <!-- BEGIN GENERATED REFERENCE - do not edit by hand -->
 
-_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.6.5, 34 tools._
+_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.6.6, 34 tools._
 
 ## PDF
 
@@ -645,9 +645,9 @@ Turn a selfie into a passport-size photo for the country you choose — guides, 
 - **--zoom** — default: `1` — Crop zoom relative to the largest preset-shaped crop (1 = whole frame).
 - **--center-x** — default: `50` — Crop centre, percent of image width.
 - **--center-y** — default: `42` — Crop centre, percent of image height.
-- **--fix-background** — default: `false` — Replace the background with the preset's required colour (MODNet portrait matting, on-device). Needs the opt-in model pack — see --allow-model-download. Some authorities reject altered photos; a warning is included in the result.
-- **--auto-position** — default: `false` — Detect the face (YuNet, on-device) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y. Needs the opt-in model pack.
-- **--allow-model-download** — default: `false` — Allow the one-time download of the background-fix model pack (26.8 MiB: ONNX Runtime + MODNet + YuNet) from pinned, SHA-256-verified URLs. Cached locally; offline afterwards. Without this flag nothing is ever downloaded.
+- **--fix-background** — default: `false` — Replace the background with the preset's required colour (MODNet portrait matting, on-device, bundled model pack — works offline). Some authorities reject altered photos; a warning is included in the result.
+- **--auto-position** — default: `false` — Detect the face (YuNet, on-device, bundled model pack) and frame the crop to the preset's head/eye guides automatically, overriding --zoom/--center-x/--center-y.
+- **--allow-model-download** — default: `false` — Deprecated no-op, kept for script compatibility: since v0.6.6 the model pack is bundled with ToolCrate and nothing is ever downloaded.
 
 **CLI examples:**
 
@@ -656,7 +656,7 @@ toolcrate passport-photo selfie.jpg --country us -o passport.jpg
 toolcrate passport-photo selfie.jpg --country uk --sheet 4x6
 toolcrate passport-photo selfie.jpg --country india-oci --out-dir out
 toolcrate passport-photo selfie.png --country china --to png --zoom 1.4 --center-y 42
-toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position --allow-model-download
+toolcrate passport-photo selfie.jpg --country france --fix-background --auto-position
 ```
 
 ## Data

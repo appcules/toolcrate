@@ -3,7 +3,8 @@
 //
 // The zip is self-contained (Node 18+, no npm install): the CLI engine,
 // the shared tool cores, config.js, and only the vendored libraries the
-// CLI loads (the GUI-only heic2any bundle is excluded). Launchers for
+// CLI loads (the GUI-only heic2any bundle is excluded), and the bundled
+// Passport Photo model pack. Launchers for
 // POSIX shells and Windows sit at the zip root.
 //
 //   node scripts/build-cli.mjs   ->   dist/toolcrate-cli-<version>.zip
@@ -11,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
+import { ensureModelPack } from "./fetch-model-pack.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const version = /version:\s*"([^"]+)"/.exec(fs.readFileSync(path.join(ROOT, "config.js"), "utf8"))[1];
@@ -22,6 +24,7 @@ const FILES = [
   "cli/load.js",
   "cli/png.js",
   "cli/raster.js",
+  "cli/passport-model.js",
   "cli/README.md",
   "tools/registry.js",
   "tools/tools-data.js",
@@ -40,7 +43,7 @@ const FILES = [
   "vendor/NOTICE-cli-codecs.md",
   "vendor/LICENSE-libheif.txt",
 ];
-const DIRS = ["vendor/pngjs", "vendor/jpeg-js", "vendor/libheif"];
+const DIRS = ["vendor/pngjs", "vendor/jpeg-js", "vendor/libheif", "vendor/passport-model"];
 
 const LAUNCHER_SH = `#!/bin/sh
 # ToolCrate CLI launcher — requires Node.js 18+.
@@ -60,6 +63,9 @@ function addDir(zip, rel) {
     else zip.file(child, fs.readFileSync(path.join(ROOT, child)));
   }
 }
+
+// Bundled model pack (v0.6.6): fetch/verify at build time, ship in zip.
+await ensureModelPack();
 
 const zip = new JSZip();
 for (const f of FILES) zip.file(f, fs.readFileSync(path.join(ROOT, f)));
