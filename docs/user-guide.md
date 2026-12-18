@@ -248,8 +248,10 @@ looks and reserve Full for when quality matters.
   and `vendor/NOTICE-raw.md`.
 - **Licence.** ToolCrate is source-available under the Business Source
   License 1.1 (see `LICENSE`): free for your own use, including
-  commercial use of the app itself, but not for building a competing
-  file-toolbox product or service. Each release converts to GPL-3.0
+  commercial use of the app itself, but not for providing third
+  parties — free or paid, standalone, bundled, hosted, or embedded —
+  with a product or service that competes with ToolCrate or any
+  individual tool or feature in it. Each release converts to GPL-3.0
   four years after its release date. v0.4.0 and earlier remain MIT,
   irrevocably. Third-party libraries in `vendor/` keep their own
   licences.
