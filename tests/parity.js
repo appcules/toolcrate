@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Parity harness (design-cli.md §6): proves the CLI runs the same cores
 // as the GUI. For each tool + fixture, the expected output is computed
 // in-process from ToolCores (exactly what render() calls) and compared

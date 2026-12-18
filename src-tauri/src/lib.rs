@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate — a pure-frontend Tauri shell. All tools run in the webview.
 // The dialog + fs plugins exist for one reason: webviews don't handle
 // blob-URL downloads, so "Download" in the app opens a native Save dialog

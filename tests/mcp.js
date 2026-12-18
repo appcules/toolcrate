@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // MCP server tests (Issue #11): spawn `toolcrate mcp` as a subprocess
 // and speak real JSON-RPC to it — handshake, generated tool list,
 // end-to-end calls through the CLI's own engine, and the safety model

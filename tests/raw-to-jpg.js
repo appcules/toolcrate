@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // RAW to JPG tests: the pure core (detect + embedded-preview extraction)
 // plus the CLI in both modes, against the small fixtures in tests/data/.
 //

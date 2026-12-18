@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // PDF tools — powered by pdf-lib, fully client-side.
 (function () {
   const { PDFDocument, degrees, PDFName, PDFArray, PDFDict, PDFRawStream, PDFRef, decodePDFRawStream } = window.PDFLib;

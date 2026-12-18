@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate CLI (Issue #5) — the command-line front-end over the same
 // tool cores the GUI uses. One registry drives everything: each tool's
 // declarative `cli` descriptor (inputs class, options, examples) is what

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // CLI end-to-end tests: spawns the real `toolcrate` binary and asserts
 // the shell-citizen behaviors — exit codes, stdout/stderr separation,
 // --json parseability, collision suffixing, overwrite refusal, stdin

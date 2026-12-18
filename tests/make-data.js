@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Generates the test fixtures in tests/data/ — images, PDFs, CSV, JSON, text.
 const fs = require("fs");
 const path = require("path");

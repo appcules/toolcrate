@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate HEIC → JPG tests in Playwright's WebKit — the closest stand-in
 // for Safari available off macOS. NOT part of the default Puppeteer suite
 // (tests/e2e.js, Chromium). WebKit here proves engine-level compatibility

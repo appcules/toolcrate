@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Generates tests/data/passport-selfie.png — a synthetic portrait (no real
 // person) with a plain off-white background, used by the Passport Photo
 // suites. Flat shapes on purpose: the tests assert geometry, dimensions,

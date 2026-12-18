@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Node loader for ToolCrate's browser-oriented modules.
 //
 // The web build has no module system: config.js and tools/*.js are plain

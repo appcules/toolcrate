@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Generates the Compress PDF fixtures in tests/data/ — a scanned-style
 // PDF (full-page JPEGs), a photo-heavy PDF, a text-heavy PDF, and a
 // corrupt (truncated) PDF. Run: node tests/make-pdf-fixtures.js

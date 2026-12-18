@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Minimal RGBA → PNG encoder for the CLI (Node zlib is built in, so this
 // needs no dependency). Used where a tool core produces a pixel matrix
 // (QR codes) or where the raster backend must write a PNG without pngjs's

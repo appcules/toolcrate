@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate shell: routing, search, categories, and the helpers object H
 // that every tool's render(container, H) receives.
 (function () {

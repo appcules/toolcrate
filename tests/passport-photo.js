@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Passport Photo suite: preset geometry/density for every country,
 // background heuristic, sheet layout, and the CLI twin end to end.
 // Independent decode/density checks use sharp, like parity/e2e.

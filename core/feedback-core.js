@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate feedback core — DOM-free validation/payload logic shared by
 // the app UI and Node tests. The in-app feedback form is the primary
 // bug-report / feature-request channel: users never need a GitLab

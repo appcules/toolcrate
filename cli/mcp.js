@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate MCP server (Issue #11) — `toolcrate mcp`
 //
 // Exposes ToolCrate's eligible tools to AI agents over the Model

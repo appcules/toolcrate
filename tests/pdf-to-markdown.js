@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // PDF → Markdown tests (Issue #12 phase 2): round-trip through the
 // phase-1 core (whose structure we control), a known fixture, and the
 // honest scan case. Extraction quality on arbitrary real-world PDFs is

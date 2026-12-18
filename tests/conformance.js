@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // CLI conformance suite (design-cli.md §5): mechanically checks EVERY
 // tool that carries a `cli` descriptor against the uniform-interface
 // contract — shared flags accepted, unknown flag → exit 2, --json schema,

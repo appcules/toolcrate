@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Generates the per-tool reference section of the User Guide from the tool
 // registry — so the guide stays current with every release.
 //

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // The CLI's raster backend (Issue #5, Wave 3) — Node's stand-in for the
 // browser Canvas the GUI image tools use. Pure-JS codecs (vendored pngjs
 // + jpeg-js) plus hand-rolled pixel math that mirrors the GUI's canvas

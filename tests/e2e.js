@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate end-to-end tests: drives the real web build in headless Chrome,
 // feeds it real files, and verifies the actual outputs (page counts, pixel
 // dimensions, hashes, file contents) — not just that buttons exist.

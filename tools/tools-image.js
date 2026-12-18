@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Image tools — Canvas-based, fully client-side.
 (function () {
   function canvasFor(img, w, h) {

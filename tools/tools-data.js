@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Data & developer tools — text transforms, fully client-side.
 (function () {
   function simpleTool(cfg) {

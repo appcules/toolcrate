@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // ToolCrate configuration — the app name lives here only (rename in one place).
 window.APP_CONFIG = {
   name: "ToolCrate",

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Text & generator tools — fully client-side.
 (function () {
   ToolCores["word-counter"] = function (text) {

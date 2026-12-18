@@ -1,3 +1,4 @@
+// Copyright (c) 2026 XonaDallas Inc. (Appcules). Licensed under the Business Source License 1.1; see LICENSE.
 // Build the standalone CLI release asset: toolcrate-cli-<version>.zip
 //
 // The zip is self-contained (Node 18+, no npm install): the CLI engine,
