@@ -1219,6 +1219,21 @@
       backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
       note: "Official size is a range (35–40 × 45–50 mm); this exports 35×45 mm. Prints must be dye-sublimation on heavy-weight glossy paper (minimum 200 gsm).",
       sourceUrl: "https://www.passports.gov.au/PhotoGuidelines" },
+    // Vietnam added Dec 18, 2026. Official rules publish size/background/
+    // pose but no head-height figure, so the chin band is ICAO-typical
+    // guidance (face ~75% of frame), not an official rule — stated in note.
+    { id: "vietnam-passport", label: "Vietnam — passport", widthMm: 40, heightMm: 60, outputWidth: 472, outputHeight: 709, dpi: 300,
+      headMinMm: 37, headMaxMm: 47, targetHeadMm: 42, crownTopMm: 4,
+      backgroundKind: "white", backgroundLabel: "plain white",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
+      note: "Bare head, both ears visible, no glasses, neutral expression, taken within the last 6 months. Edited/retouched photos are refused. Head-height guides are ICAO-typical guidance; Vietnam publishes no official head-height figure.",
+      sourceUrl: "https://dichvucong.bocongan.gov.vn/bocongan/bothutuc/tthc?matt=29497tnv" },
+    { id: "vietnam-evisa", label: "Vietnam — e-visa", widthMm: 40, heightMm: 60, outputWidth: 472, outputHeight: 709, dpi: 300,
+      headMinMm: 37, headMaxMm: 47, targetHeadMm: 42, crownTopMm: 4, maxBytes: 2 * 1024 * 1024,
+      backgroundKind: "white", backgroundLabel: "plain white",
+      backgroundColor: [255, 255, 255], backgroundColorLabel: "white",
+      note: "Upload a JPG/JPEG under 2 MB to evisa.gov.vn (no official pixel size; this exports 472×709 px at 300 dpi, quality reduced automatically to fit). No glasses, no hat, recent photo. Head-height guides are ICAO-typical guidance, not an official rule.",
+      sourceUrl: "https://evisa.gov.vn" },
   ];
   const PASSPORT_SHEETS = {
     "4x6": { id: "4x6", label: "4×6 in", widthMm: 101.6, heightMm: 152.4 },
@@ -1847,6 +1862,7 @@
         ["Canada", ["canada"]],
         ["China", ["china"]],
         ["Australia", ["australia"]],
+        ["Vietnam", ["vietnam-passport", "vietnam-evisa"]],
       ];
       for (const [label, ids] of groups) {
         const group = document.createElement("optgroup");

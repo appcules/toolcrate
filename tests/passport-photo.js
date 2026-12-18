@@ -33,10 +33,10 @@ function solidImage(w, h, [r, g, b]) {
 }
 
 (async () => {
-  await t("presets: ten country/document presets with sources and sane geometry", async () => {
-    assert(core.PRESETS.length === 10, "presets=" + core.PRESETS.length);
+  await t("presets: twelve country/document presets with sources and sane geometry", async () => {
+    assert(core.PRESETS.length === 12, "presets=" + core.PRESETS.length);
     const ids = core.PRESETS.map((p) => p.id);
-    for (const id of ["us", "india-passport", "india-oci", "india-visa", "uk", "germany", "france", "canada", "china", "australia"]) {
+    for (const id of ["us", "india-passport", "india-oci", "india-visa", "uk", "germany", "france", "canada", "china", "australia", "vietnam-passport", "vietnam-evisa"]) {
       assert(ids.includes(id), "missing preset " + id);
     }
     for (const p of core.PRESETS) {
@@ -51,6 +51,13 @@ function solidImage(w, h, [r, g, b]) {
     assert(core.preset("canada").widthMm === 50 && core.preset("canada").heightMm === 70, "Canada size");
     assert(core.preset("china").widthMm === 33 && core.preset("china").heightMm === 48, "China size");
     assert(core.preset("us").eyeFromBottomMm[0] === 28.6, "US eye range");
+    for (const id of ["vietnam-passport", "vietnam-evisa"]) {
+      const vn = core.preset(id);
+      assert(vn.widthMm === 40 && vn.heightMm === 60, id + " 4x6cm size");
+      assert(vn.outputWidth === 472 && vn.outputHeight === 709 && vn.dpi === 300, id + " 300dpi pixels");
+      assert(vn.backgroundKind === "white", id + " white background");
+    }
+    assert(core.preset("vietnam-evisa").maxBytes === 2 * 1024 * 1024, "Vietnam e-visa 2MB cap");
   });
 
   await t("cropRect: aspect, zoom and clamping", async () => {

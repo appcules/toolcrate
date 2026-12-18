@@ -40,7 +40,7 @@ Everything is local. The photo is never uploaded.
 
 ## 2. Verified country specifications
 
-The numbers below were checked Dec 12, 2026 against official
+The numbers below were checked Dec 12, 2026 (Vietnam added Dec 18, 2026) against official
 government passport/immigration guidance. They are not copied from a
 generic "passport photo size" chart. Important corrections to the
 starting assumptions:
@@ -77,6 +77,8 @@ starting assumptions:
 | `canada` — Canada passport | 50×70 mm; 591×827 px @300 dpi | 31–36 mm | Not stated | Plain white or light-coloured | [Government of Canada passport photos](https://www.canada.ca/en/immigration-refugees-citizenship/services/canadian-passports/photos.html) |
 | `china` — China passport | 33×48 mm; 390×567 px @300 dpi | 28–33 mm; head width 15–22 mm; crown 3–5 mm below top; at least 7 mm below chin | Not stated | White, no shadows | [Chinese Embassy in the USA](https://us.china-embassy.gov.cn/lsfw/zj/hzlxz/201903/t20190309_5098803.htm); [MFA e-passport photo specification](https://rs.china-embassy.gov.cn/lsyw/tongzhi/202108/P020220801794865077673.pdf) |
 | `australia` — Australia passport | Official range 35–40 × 45–50 mm; v1 exports 35×45 mm, 413×531 px @300 dpi | 32–36 mm | Not stated | Plain white or light grey, contrasting with face | [Australian Passport Office photo guidelines](https://www.passports.gov.au/PhotoGuidelines) |
+| `vietnam-passport` — Vietnam passport | 40×60 mm (4×6 cm); 472×709 px @300 dpi | Not published; guides use ICAO-typical 37–47 mm (face ~75% of frame), labelled guidance | Not stated | Plain white; bare head, both ears visible, no glasses, neutral expression, within 6 months; edited photos refused | [Ministry of Public Security public-service portal](https://dichvucong.bocongan.gov.vn/bocongan/bothutuc/tthc?matt=29497tnv) |
+| `vietnam-evisa` — Vietnam e-visa | 40×60 mm portrait 2:3; 472×709 px @300 dpi (no official pixel size) | Not published; same ICAO-typical guidance | Not stated | Plain white; no glasses, no hat, recent; JPG/JPEG under 2 MB | [Vietnam e-visa portal](https://evisa.gov.vn) |
 
 ### Submission-channel limits the UI must state
 
@@ -189,7 +191,7 @@ Two layers:
 
    | Presets | Composite colour |
    |---|---|
-   | US, India passport, India visa, Canada, China, Australia | white `rgb(255,255,255)` |
+   | US, India passport, India visa, Canada, China, Australia, Vietnam passport, Vietnam e-visa | white `rgb(255,255,255)` |
    | UK | cream/light grey `rgb(232,230,224)` |
    | Germany | neutral light grey `rgb(211,211,211)` |
    | France | light blue-grey `rgb(220,225,232)` — white is forbidden |
