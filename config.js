@@ -3,7 +3,7 @@
 window.APP_CONFIG = {
   name: "ToolCrate",
   tagline: "Everyday tools that run entirely on your device. No uploads, no sign-up, works offline.",
-  version: "0.6.4",
+  version: "0.6.5",
   // In-app feedback (bug reports / feature requests), shared
   // Appcules endpoint; files a private GitLab issue server-side.
   feedbackEndpoint: "https://licenses.appcules.com/api/feedback",
