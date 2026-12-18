@@ -1357,8 +1357,12 @@
         sha256: "25f165da9bfd30830a575f1f0490f1acd995975cb349bc02f3d79332e1fe5cf6",
         license: "Apache-2.0", what: "MODNet portrait-matting model (fp16 ONNX)" },
       { id: "yunet", name: "yunet-2023mar.onnx", bytes: 232589,
-        url: "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
-        redirectHosts: ["media.githubusercontent.com"],
+        // Direct media URL, NOT github.com/.../raw/...: that 302
+        // redirect carries no usable Access-Control-Allow-Origin, so
+        // WebView fetch blocks it even though the final host is in the
+        // CSP (issues #20/#21). raw.githubusercontent.com and jsDelivr
+        // serve the Git LFS pointer for this file, not the model.
+        url: "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
         sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
         license: "MIT", what: "YuNet face detector (2023mar ONNX)" },
     ],
@@ -2105,33 +2109,54 @@
         const digest = await crypto.subtle.digest("SHA-256", buf);
         return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
       }
-      async function cachedPackFiles() {
-        if (packFiles) return packFiles;
-        if (!window.caches) return null;
+      // One cached pack file, SHA-256-verified, or null. Files are
+      // cached individually as they download, so an interrupted pack
+      // download resumes instead of starting over (issues #20/#21:
+      // ~26.5 MiB had downloaded before the last file failed).
+      async function cachedPackFile(cache, f) {
+        if (!cache) return null;
         try {
-          const cache = await caches.open(core.MODEL_PACK.id);
-          const found = {};
-          for (const f of core.MODEL_PACK.files) {
-            const hit = await cache.match(f.url);
-            if (!hit) return null;
-            const buf = await hit.arrayBuffer();
-            if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
-              await cache.delete(f.url);
-              return null;
-            }
-            found[f.id] = buf;
+          const hit = await cache.match(f.url);
+          if (!hit) return null;
+          const buf = await hit.arrayBuffer();
+          if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
+            await cache.delete(f.url);
+            return null;
           }
-          packFiles = found;
-          return packFiles;
+          return buf;
         } catch (e) { return null; }
       }
-      function askPackConsent() {
+      async function openPackCache() {
+        try { return window.caches ? await caches.open(core.MODEL_PACK.id) : null; }
+        catch (e) { return null; }
+      }
+      // Whatever verified files are already cached (possibly partial).
+      async function partialCachedPack() {
+        const cache = await openPackCache();
+        const found = {};
+        let bytes = 0;
+        for (const f of core.MODEL_PACK.files) {
+          const buf = await cachedPackFile(cache, f);
+          if (buf) { found[f.id] = buf; bytes += f.bytes; }
+        }
+        return { files: found, bytes };
+      }
+      async function cachedPackFiles() {
+        if (packFiles) return packFiles;
+        const partial = await partialCachedPack();
+        if (Object.keys(partial.files).length !== core.MODEL_PACK.files.length) return null;
+        packFiles = partial.files;
+        return packFiles;
+      }
+      function askPackConsent(remainingBytes) {
         return new Promise((resolve) => {
-          const mib = (core.MODEL_PACK.totalBytes / 1048576).toFixed(1);
+          const mib = ((remainingBytes == null ? core.MODEL_PACK.totalBytes : remainingBytes) / 1048576).toFixed(1);
           consentPanel.innerHTML = "";
           consentPanel.append(
             H.el("p", "note", "Background fixing runs a portrait-matting model (MODNet) and a face detector (YuNet) " +
-              "entirely on this device. They are not bundled with ToolCrate: a one-time " + mib + " MiB download " +
+              "entirely on this device. They are not bundled with ToolCrate: a " + mib + " MiB download " +
+              (remainingBytes != null && remainingBytes < core.MODEL_PACK.totalBytes
+                ? "(the rest of the pack — the rest is already downloaded) " : "(one-time) ") +
               "(ONNX Runtime + models, MIT / Apache-2.0) from pinned, SHA-256-verified URLs, then cached for " +
               "offline use. Your photo is never uploaded. Without the download, position the photo manually " +
               "and retake against the specified plain background."),
@@ -2150,9 +2175,18 @@
         const files = {};
         let done = 0;
         const total = core.MODEL_PACK.totalBytes;
-        let cache = null;
-        try { cache = window.caches ? await caches.open(core.MODEL_PACK.id) : null; } catch (e) { cache = null; }
+        const cache = await openPackCache();
         for (const f of core.MODEL_PACK.files) {
+          // Resume: reuse an already-cached, verified file instead of
+          // re-downloading it after an earlier failure.
+          const cachedBuf = await cachedPackFile(cache, f);
+          if (cachedBuf) {
+            files[f.id] = cachedBuf;
+            done += f.bytes;
+            packStatus.textContent = "Model pack: " + f.name + " already downloaded — " +
+              (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
+            continue;
+          }
           const host = new URL(f.url).host;
           packStatus.textContent = "Downloading model pack: " + f.name + " from " + host + "…";
           let res;
@@ -2206,7 +2240,9 @@
       async function ensurePack() {
         const cached = await cachedPackFiles();
         if (cached) return cached;
-        if (!(await askPackConsent())) return null;
+        const partial = await partialCachedPack();
+        const remaining = core.MODEL_PACK.totalBytes - partial.bytes;
+        if (!(await askPackConsent(remaining))) return null;
         return downloadPack();
       }
       function passportWorkerMain() {

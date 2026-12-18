@@ -261,6 +261,58 @@ function solidImage(w, h, [r, g, b]) {
     }
   });
 
+  await t("model-pack URLs avoid known CORS-broken redirect forms (issues #20/#21)", async () => {
+    // github.com/.../raw/... 302-redirects without a usable
+    // Access-Control-Allow-Origin, so WebView fetch blocks it even
+    // when the final host is in the CSP. Use direct media URLs.
+    for (const f of core.MODEL_PACK.files) {
+      assert(!/^https:\/\/github\.com\/[^/]+\/[^/]+\/raw\//.test(f.url),
+        f.id + " uses github.com raw redirect (CORS-broken): " + f.url);
+    }
+  });
+
+  await t("model-pack network audit: redirect+final CORS, size, SHA-256 (opt-in)", async () => {
+    // Network test, env-gated so normal CI stays offline/deterministic:
+    //   TOOLCRATE_PACK_NETWORK_TEST=1 node tests/passport-photo.js
+    // Walks each pack URL's redirect chain with a browser-like Origin
+    // and asserts EVERY response (redirects included) carries an
+    // Access-Control-Allow-Origin a WebView accepts — the exact check
+    // whose absence let issues #19/#20/#21 ship — then verifies the
+    // final body's size and SHA-256 against the manifest.
+    if (!process.env.TOOLCRATE_PACK_NETWORK_TEST) {
+      console.log("     (skipped: set TOOLCRATE_PACK_NETWORK_TEST=1 to run)");
+      return;
+    }
+    const crypto = require("crypto");
+    const origin = "https://tauri.localhost";
+    const usable = (acao) => acao === "*" || acao === origin;
+    for (const f of core.MODEL_PACK.files) {
+      let url = f.url;
+      let body = null;
+      for (let hop = 0; hop < 10; hop++) {
+        const res = await fetch(url, { redirect: "manual", headers: { Origin: origin } });
+        const acao = res.headers.get("access-control-allow-origin");
+        assert(usable(acao), f.id + " hop " + hop + " " + url + " HTTP " + res.status +
+          " ACAO=" + JSON.stringify(acao));
+        if (res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get("location");
+          assert(loc, f.id + " redirect without Location");
+          await res.arrayBuffer().catch(() => {});
+          url = new URL(loc, url).href;
+          continue;
+        }
+        assert(res.status === 200, f.id + " final HTTP " + res.status);
+        body = Buffer.from(await res.arrayBuffer());
+        break;
+      }
+      assert(body, f.id + " too many redirects");
+      assert(body.length === f.bytes, f.id + " bytes " + body.length + " != " + f.bytes);
+      const hash = crypto.createHash("sha256").update(body).digest("hex");
+      assert(hash === f.sha256, f.id + " sha256 " + hash);
+      console.log("     " + f.id + ": OK (" + body.length + " bytes, final " + new URL(url).host + ")");
+    }
+  });
+
   await t("YuNet decode: synthetic outputs give box + landmarks in source pixels", async () => {
     const outputs = {};
     for (const s of [8, 16, 32]) {

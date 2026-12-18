@@ -1,6 +1,6 @@
 # ToolCrate User Guide
 
-For ToolCrate v0.6.2 — 34 tools.
+For ToolCrate v0.6.3 — 34 tools.
 
 ToolCrate is a local-first toolbox: everyday file, PDF, image, data and text
 tools that run **entirely on your device**. No uploads, no sign-up, no
@@ -321,7 +321,7 @@ account is all you need.
 
 <!-- BEGIN GENERATED REFERENCE - do not edit by hand -->
 
-_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.6.2, 34 tools._
+_Generated from the tool registry by `scripts/generate-user-guide.mjs` — do not edit this section by hand. ToolCrate v0.6.3, 34 tools._
 
 ## PDF
 
