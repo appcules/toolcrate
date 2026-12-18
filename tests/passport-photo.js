@@ -271,6 +271,95 @@ function solidImage(w, h, [r, g, b]) {
     }
   });
 
+  await t("CSP allows blob: worker + module + wasm loading (issue #22)", async () => {
+    // The model worker is a blob: Worker; ORT dynamic-imports its
+    // glue .mjs from a blob: URL (script-src) and fetches the .wasm
+    // from a blob: URL via XHR (connect-src). Missing either blob:
+    // gives "no available backend found" after a successful download.
+    const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+    const dirs = {};
+    for (const part of conf.app.security.csp.split(";")) {
+      const toks = part.trim().split(/\s+/);
+      if (toks[0]) dirs[toks[0]] = toks.slice(1);
+    }
+    for (const d of ["worker-src", "script-src", "connect-src"]) {
+      assert((dirs[d] || []).includes("blob:"), d + " must allow blob: — CSP: " + conf.app.security.csp);
+    }
+    assert((dirs["script-src"] || []).includes("'wasm-unsafe-eval'"),
+      "script-src must allow wasm compilation");
+  });
+
+  await t("CSP e2e: Fix Background under exact app CSP (opt-in, issue #22)", async () => {
+    // Serves the real app with the exact tauri.conf.json CSP header,
+    // intercepts pack downloads with real files from TOOLCRATE_MODEL_DIR,
+    // and runs Fix Background end-to-end in headless Chrome. This is
+    // the test whose absence let #19/#20/#21/#22 ship in sequence.
+    //   TOOLCRATE_CSP_E2E=1 TOOLCRATE_MODEL_DIR=/path/to/pack node tests/passport-photo.js
+    const cacheDir = process.env.TOOLCRATE_MODEL_DIR;
+    const seeded = cacheDir && core.MODEL_PACK.files.every((f) => fs.existsSync(path.join(cacheDir, f.name)));
+    if (!process.env.TOOLCRATE_CSP_E2E || !seeded) {
+      console.log("     (skipped: set TOOLCRATE_CSP_E2E=1 and TOOLCRATE_MODEL_DIR to a seeded pack cache)");
+      return;
+    }
+    const http = require("http");
+    const puppeteer = require("puppeteer");
+    const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+    const byBasename = {};
+    for (const f of core.MODEL_PACK.files) byBasename[path.basename(new URL(f.url).pathname)] = path.join(cacheDir, f.name);
+    const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".png": "image/png" };
+    const server = http.createServer((req, res) => {
+      const p = path.join(ROOT, req.url === "/" ? "index.html" : req.url.split("?")[0]);
+      fs.readFile(p, (err, buf) => {
+        if (err) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { "Content-Type": MIME[path.extname(p)] || "application/octet-stream",
+          "Content-Security-Policy": conf.app.security.csp });
+        res.end(buf);
+      });
+    });
+    await new Promise((r) => server.listen(0, r));
+    const port = server.address().port;
+    const browser = await puppeteer.launch({ args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      page.on("request", (req) => {
+        const hit = Object.keys(byBasename).find((k) => req.url().includes(k));
+        if (hit && !req.url().startsWith("http://localhost")) {
+          req.respond({ status: 200, contentType: "application/octet-stream",
+            headers: { "Access-Control-Allow-Origin": "*" }, body: fs.readFileSync(byBasename[hit]) });
+        } else req.continue();
+      });
+      await page.goto("http://localhost:" + port + "/#/tool/passport-photo", { waitUntil: "networkidle0" });
+      await page.waitForSelector("#toolBody > *");
+      const input = await page.waitForSelector('#toolBody input[type="file"]');
+      await input.uploadFile(path.join(DATA, "passport-selfie.png"));
+      await new Promise((r) => setTimeout(r, 800));
+      const clickBtn = async (text) => {
+        for (const b of await page.$$("#toolBody button")) {
+          const l = await b.evaluate((e) => e.textContent);
+          if (l.includes(text)) { await b.click(); return; }
+        }
+        throw new Error("button not found: " + text);
+      };
+      await clickBtn("Fix background");
+      await new Promise((r) => setTimeout(r, 1000));
+      await clickBtn("Download");
+      const deadline = Date.now() + 90000;
+      let outcome = "timeout";
+      while (Date.now() < deadline) {
+        const txt = await page.evaluate(() => document.querySelector("#toolBody").innerText);
+        if (/Background fixed/.test(txt)) { outcome = "ok"; break; }
+        const m = txt.match(/Background fixing failed[^\n]*/);
+        if (m) { outcome = m[0]; break; }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      assert(outcome === "ok", "Fix Background under app CSP: " + outcome);
+    } finally {
+      await browser.close();
+      server.close();
+    }
+  });
+
   await t("model-pack network audit: redirect+final CORS, size, SHA-256 (opt-in)", async () => {
     // Network test, env-gated so normal CI stays offline/deterministic:
     //   TOOLCRATE_PACK_NETWORK_TEST=1 node tests/passport-photo.js
