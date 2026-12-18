@@ -237,6 +237,30 @@ function solidImage(w, h, [r, g, b]) {
     for (const id of ["ort-js", "ort-wasm", "ort-glue", "modnet", "yunet"]) assert(ids.includes(id), "missing " + id);
   });
 
+  await t("CSP connect-src allows every model-pack host + redirect host (issue #19)", async () => {
+    // The GUI downloads the pack with WebView fetch, so every pack URL
+    // host — and every host those URLs redirect to — must be in the
+    // Tauri CSP connect-src, or the download is silently blocked.
+    const conf = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+    const csp = conf.app.security.csp;
+    const connect = csp.split(";").map((s) => s.trim()).find((s) => s.startsWith("connect-src"));
+    assert(connect, "no connect-src in CSP");
+    const allowed = connect.split(/\s+/).slice(1);
+    const hostAllowed = (host) => allowed.some((src) => {
+      const m = src.match(/^https:\/\/(\*\.)?(.+)$/);
+      if (!m) return false;
+      return m[1] ? host.endsWith("." + m[2]) : host === m[2];
+    });
+    for (const f of core.MODEL_PACK.files) {
+      const host = new URL(f.url).host;
+      assert(hostAllowed(host), f.id + " host " + host + " not in CSP connect-src: " + connect);
+      for (const rh of f.redirectHosts || []) {
+        const probe = rh.startsWith("*.") ? "x." + rh.slice(2) : rh;
+        assert(hostAllowed(probe), f.id + " redirect host " + rh + " not in CSP connect-src: " + connect);
+      }
+    }
+  });
+
   await t("YuNet decode: synthetic outputs give box + landmarks in source pixels", async () => {
     const outputs = {};
     for (const s of [8, 16, 32]) {

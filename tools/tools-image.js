@@ -1350,10 +1350,15 @@
         license: "MIT", what: "ONNX Runtime Web 1.31.1 (WASM glue)" },
       { id: "modnet", name: "modnet-fp16.onnx", bytes: 12984781,
         url: "https://huggingface.co/Xenova/modnet/resolve/fa2fa546052fba4c08921230a26cc69a333fca12/onnx/model_fp16.onnx",
+        // huggingface.co redirects resolve downloads to its CDN; the
+        // Tauri CSP connect-src must allow both (issue #19 regression
+        // test in tests/passport-photo.js enforces this).
+        redirectHosts: ["*.cdn.hf.co"],
         sha256: "25f165da9bfd30830a575f1f0490f1acd995975cb349bc02f3d79332e1fe5cf6",
         license: "Apache-2.0", what: "MODNet portrait-matting model (fp16 ONNX)" },
       { id: "yunet", name: "yunet-2023mar.onnx", bytes: 232589,
         url: "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+        redirectHosts: ["media.githubusercontent.com"],
         sha256: "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
         license: "MIT", what: "YuNet face detector (2023mar ONNX)" },
     ],
@@ -2148,23 +2153,41 @@
         let cache = null;
         try { cache = window.caches ? await caches.open(core.MODEL_PACK.id) : null; } catch (e) { cache = null; }
         for (const f of core.MODEL_PACK.files) {
-          const res = await fetch(f.url);
-          if (!res.ok) throw new Error("Download failed (HTTP " + res.status + ") for " + f.name + ".");
+          const host = new URL(f.url).host;
+          packStatus.textContent = "Downloading model pack: " + f.name + " from " + host + "…";
+          let res;
+          try {
+            res = await fetch(f.url);
+          } catch (e) {
+            // A TypeError here means the request never completed:
+            // offline, DNS, or the app's CSP/firewall blocked the host
+            // (issue #19 was exactly this, silently). Name the file
+            // and host so the failure is diagnosable from a screenshot.
+            throw new Error("Could not download " + f.name + " from " + host +
+              " — the connection was blocked or failed (" + (e.message || e) +
+              "). Check your internet connection and try again.");
+          }
+          if (!res.ok) throw new Error("Download failed (HTTP " + res.status + ") for " + f.name + " from " + host + ".");
           const chunks = [];
           const reader = res.body && res.body.getReader ? res.body.getReader() : null;
-          if (reader) {
-            for (;;) {
-              const { done: finished, value } = await reader.read();
-              if (finished) break;
-              chunks.push(value);
-              done += value.byteLength;
-              packStatus.textContent = "Downloading model pack… " +
-                (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
+          try {
+            if (reader) {
+              for (;;) {
+                const { done: finished, value } = await reader.read();
+                if (finished) break;
+                chunks.push(value);
+                done += value.byteLength;
+                packStatus.textContent = "Downloading model pack… " +
+                  (done / 1048576).toFixed(1) + " / " + (total / 1048576).toFixed(1) + " MiB";
+              }
+            } else {
+              const buf = await res.arrayBuffer();
+              chunks.push(new Uint8Array(buf));
+              done += buf.byteLength;
             }
-          } else {
-            const buf = await res.arrayBuffer();
-            chunks.push(new Uint8Array(buf));
-            done += buf.byteLength;
+          } catch (e) {
+            throw new Error("Download of " + f.name + " from " + host +
+              " was interrupted (" + (e.message || e) + "). Check your internet connection and try again.");
           }
           const buf = await new Blob(chunks).arrayBuffer();
           if (buf.byteLength !== f.bytes || (await sha256Hex(buf)) !== f.sha256) {
