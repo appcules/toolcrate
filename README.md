@@ -99,6 +99,15 @@ A free GitHub account is all you need to participate. Please don't attach
 private files to issues — ToolCrate never uploads your files, and issue
 reports shouldn't either.
 
+## Contributing
+
+ToolCrate is source-available, not open source, and we don't accept
+outside code contributions — please don't open pull requests; they will
+be closed with thanks, to keep licensing and ownership clean (see
+**CONTRIBUTING.md**). Bug reports, feature requests, and in-app
+feedback are very welcome and do shape releases. Security reports:
+support@appcules.com.
+
 ## Extending it
 
 See **ADDING_TOOLS.md** — a tool is a single `ToolRegistry.register({...})`
