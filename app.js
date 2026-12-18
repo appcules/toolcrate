@@ -435,14 +435,25 @@
     // the downloaded file, and the Android installer takes over.
     if (!apkUrl) apkUrl = RELEASE_DOWNLOAD_BASE + cfg.name + "_" + latest + "_android.apk";
     try {
+      // NOTE: openUrl also needs a URL scope in capabilities/default.json
+      // (opener:allow-open-url alone grants the command but no URLs, so
+      // Tauri rejects every https URL — Issue #23).
       if (T.opener && T.opener.openUrl) await T.opener.openUrl(apkUrl);
-      else window.open(apkUrl, "_blank");
+      else if (!window.open(apkUrl, "_blank")) throw new Error("window.open blocked");
       showUpdateStatus("Download started in your browser — open the downloaded APK file to install the update.");
     } catch (e) {
       console.warn("Opening the APK download failed:", e);
+      // Last resort before giving up: a plain window.open (works in some
+      // WebViews even when the opener plugin rejects).
+      let fallback = null;
+      try { fallback = window.open(apkUrl, "_blank"); } catch (e3) { /* ignore */ }
+      if (fallback) {
+        showUpdateStatus("Download started in your browser — open the downloaded APK file to install the update.");
+        return;
+      }
       try {
         await T.dialog.message(
-          "Couldn't open the download in your browser. You can get the update from the " + cfg.name + " page on GitHub instead.",
+          "Couldn't open the download in your browser. Download the update manually from:\n" + apkUrl,
           { title: "Update available", kind: "error" }
         );
       } catch (e2) { /* the dialog itself is unavailable — nothing more to show */ }

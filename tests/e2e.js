@@ -204,7 +204,7 @@ async function waitDownload(namePart, timeout = 15000) {
         calls.fetches++;
         calls.fetchUrls.push(String(url));
         if (sc === "error") throw new Error("mock offline");
-        const version = sc === "newer" ? cfg.newer : cfg.current;
+        const version = (sc === "newer" || sc === "opener-error") ? cfg.newer : cfg.current;
         return { ok: true, json: async () => ({ version, apkUrl: "https://github.com/appcules/toolcrate/releases/download/v" + version + "/ToolCrate_" + version + "_android.apk" }) };
       };
       window.__TAURI__ = {
@@ -212,7 +212,7 @@ async function waitDownload(namePart, timeout = 15000) {
           confirm: async (msg) => { calls.confirm.push({ msg, at: Date.now() }); return true; },
           message: async (msg) => { calls.message.push({ msg, at: Date.now() }); },
         },
-        opener: { openUrl: async (url) => { calls.opened.push(url); } },
+        opener: { openUrl: async (url) => { if (sc === "opener-error") throw new Error("opener scope denied"); calls.opened.push(url); } },
         process: { relaunch: async () => {} },
       };
     }, { sc: scenario, current: CURRENT_VERSION, newer: NEWER_VERSION });
@@ -233,6 +233,31 @@ async function waitDownload(namePart, timeout = 15000) {
       assert(calls.opened[0] === "https://github.com/appcules/toolcrate/releases/download/v" + NEWER_VERSION + "/ToolCrate_" + NEWER_VERSION + "_android.apk", "opened: " + calls.opened[0]);
       const s = await p.$eval("#updateStatus", (e) => e.textContent);
       assert(s.includes("Download started in your browser"), "status: " + s);
+    } finally { await p.close(); }
+  });
+  await t("Android update opener capability is scoped to the APK release URL (Issue #23)", async () => {
+    // Regression: opener:allow-open-url with NO scope grants the command
+    // but no URLs, so Tauri rejected the https APK URL on device while
+    // the mocked-opener tests above passed.
+    const cap = JSON.parse(fs.readFileSync(path.join(ROOT, "src-tauri/capabilities/default.json"), "utf8"));
+    const opener = cap.permissions.find((x) => x && typeof x === "object" && x.identifier === "opener:allow-open-url");
+    assert(opener, "opener permission must be an object with a scope, not a bare string");
+    const urls = (opener.allow || []).map((a) => a.url);
+    assert(urls.includes("https://github.com/appcules/toolcrate/releases/download/*"),
+      "opener scope must allow the APK release path, got: " + JSON.stringify(urls));
+  });
+  await t("Android manual check: opener rejects → window.open fallback or APK URL in error", async () => {
+    const p = await androidUpdatePage("opener-error");
+    try {
+      await p.click("#updateBtn");
+      await p.waitForFunction(() =>
+        window.__androidCalls.message.length > 0 ||
+        document.querySelector("#updateStatus").textContent.includes("Download started"));
+      const calls = await p.evaluate(() => window.__androidCalls);
+      const status = await p.$eval("#updateStatus", (e) => e.textContent);
+      assert(status.includes("Download started") ||
+        (calls.message[0] && calls.message[0].msg.includes("https://github.com/appcules/toolcrate/releases/download/v" + NEWER_VERSION + "/")),
+        "neither fallback nor URL error: status=" + status + " message=" + JSON.stringify(calls.message));
     } finally { await p.close(); }
   });
   await t("Android manual check: same version → 'You're up to date', nothing opened", async () => {
